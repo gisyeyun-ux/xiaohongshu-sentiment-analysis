@@ -72,6 +72,10 @@ def _request(key, payload, timeout):
         message = {401: '鉴权失败，请核对控制台中启用的完整 API Key',
                    403: '访问被拒绝，请检查模型权限',
                    429: '调用受限，请稍后重试'}.get(response.status_code, '调用失败，请检查服务及额度')
+        if response.status_code == 429:
+            message = {'1302': '账户请求过于频繁，请降低调用频率后重试',
+                       '1305': '模型当前访问量过大，请稍后重试，无需更换密钥',
+                       '1308': '已达到使用上限，请等待额度重置'}.get(code, message)
         if response.status_code == 401:
             message = {'1001': '服务未收到鉴权信息，请检查请求配置',
                        '1003': '认证令牌已过期，请更新凭据',

@@ -104,6 +104,11 @@ def test_connection_check(monkeypatch):
         ai.check_connection('test-only')
     assert '401 / 1005' in error.value.message and 'private' not in error.value.message
     assert post.call_args.kwargs['json']['messages'] == [{'role': 'user', 'content': '只回复 OK'}]
+    response.status_code = 429
+    response.json.return_value = {'error': {'code': 1305}}
+    with pytest.raises(ai.ServiceError) as busy:
+        ai.check_connection('test-only')
+    assert '429 / 1305' in busy.value.message and '访问量过大' in busy.value.message
     response.status_code = 200
     response.json.return_value = {'choices': [{'message': {'content': 'OK'}}]}
     ai.check_connection('test-only')
