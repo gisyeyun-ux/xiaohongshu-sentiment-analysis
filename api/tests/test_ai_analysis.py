@@ -47,7 +47,7 @@ def test_flow(n, client, monkeypatch):
     seed(client, n)
     calls = []
 
-    def generate(key, prompt, data):
+    def generate(key, prompt, data, model):
         assert '昵称' not in str(data) and '12345678901' not in str(data)
         assert prompt == ai.REPORT_PROMPT
         calls.append(len(data['comments']))
@@ -86,7 +86,7 @@ def test_legacy_results_survive_errors(client, monkeypatch):
                     dict(rows=rows, summary=dict(summary, evidence=[51])),
                     dict(rows=rows, summary=summary)])
 
-    def generate(key, prompt, data):
+    def generate(key, prompt, data, model):
         assert len(data['comments']) == 50
         return next(outputs)
 
@@ -118,3 +118,31 @@ def test_connection_check(monkeypatch):
     response.status_code = 200
     response.json.return_value = {'choices': [{'message': {'content': 'OK'}}]}
     ai.check_connection('test-only')
+
+
+def test_qwen_isolated(client, monkeypatch):
+    import json
+    from unittest.mock import Mock
+
+    seed(client, 1)
+    client.app.state.ai_model = ai.QWEN
+    state = client.get(URL).json()
+    assert state['model'] == ai.QWEN
+    assert advance(client, state).status_code == 409
+    response = Mock(status_code=200)
+    post = Mock(return_value=response)
+    monkeypatch.setattr(ai.requests, 'post', post)
+    response.json.return_value = {'choices': [{'message': {'content': 'OK'}}]}
+    ai.check_connection('test-only', ai.QWEN)
+    assert post.call_args.args[0].startswith('https://dashscope.aliyuncs.com/')
+    assert len(post.call_args.kwargs['json']['messages']) == 1
+    report = dict(rows=[row(1)], summary=dict(overview='概况', priority='建议', evidence=[1]))
+    response.json.return_value = {'choices': [{'finish_reason': 'stop', 'message': {'content': json.dumps(report)}}]}
+    result = client.post(URL + '/next', json=dict(model=ai.QWEN, step=0, fingerprint=state['fingerprint']))
+    assert result.json()['summary'] == report['summary']
+    assert post.call_count == 2
+    assert post.call_args.kwargs['json']['enable_thinking'] is False
+    assert post.call_args.kwargs['json']['model'] == ai.QWEN
+    assert post.call_args.args[0].startswith('https://dashscope.aliyuncs.com/')
+    client.app.state.ai_model = ai.MODEL
+    assert client.get(URL).json()['rows'] == []

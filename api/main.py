@@ -31,7 +31,11 @@ def create_app(database_url=None, storage_root=None):
     session_factory = create_session_factory(engine)
     Base.metadata.create_all(engine)
     app.state.engine = engine
-    app.state.ai_key = os.getenv('ZHIPU_API_KEY', '').strip()
+    app.state.ai_model = os.getenv('AI_MODEL', ai_analysis.MODEL)
+    if app.state.ai_model not in (ai_analysis.MODEL, ai_analysis.QWEN):
+        raise ValueError('Unsupported AI_MODEL')
+    key_name = 'DASHSCOPE_API_KEY' if app.state.ai_model == ai_analysis.QWEN else 'ZHIPU_API_KEY'
+    app.state.ai_key = os.getenv(key_name, '').strip()
     ai_lock = Lock()
     app.state.session_factory = session_factory
     app.state.storage_root = resolved_storage_root
@@ -53,14 +57,14 @@ def create_app(database_url=None, storage_root=None):
 
     @app.get('/api/v1/tasks/{task_id}/ai')
     def ai_status(task_id: str, session=Depends(get_session)):
-        return ai_analysis.analyze(session, task_id, app.state.ai_key)
+        return ai_analysis.analyze(session, task_id, app.state.ai_key, model=app.state.ai_model)
 
     @app.post('/api/v1/tasks/{task_id}/ai/next')
     def ai_next(task_id: str, payload: ai_analysis.Step, session=Depends(get_session)):
         if not ai_lock.acquire(blocking=False):
             raise ServiceError(409, 'AI_BUSY', '模型正在运行，请稍后继续')
         try:
-            return ai_analysis.analyze(session, task_id, app.state.ai_key, payload)
+            return ai_analysis.analyze(session, task_id, app.state.ai_key, payload, model=app.state.ai_model)
         finally:
             ai_lock.release()
 

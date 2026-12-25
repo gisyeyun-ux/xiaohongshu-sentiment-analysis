@@ -4,6 +4,7 @@ import { apiClient } from '@/api/client'
 
 interface Result {
   mode?: 'single'
+  provider?: string
   configured: boolean
   model: string
   step: number
@@ -86,9 +87,9 @@ async function load(run = false) {
     online.value = (await apiClient.get<Result>(path)).data
     while (run && active && result.value?.configured && !result.value.summary) {
       if (result.value.mode !== 'single') throw new Error('请重启本地服务以启用整篇分析。')
-      const { step, fingerprint } = result.value
+      const { step, fingerprint, model } = result.value
       try {
-        online.value = (await apiClient.post<Result>(path + '/next', { step, fingerprint }, { timeout: 325000 })).data
+        online.value = (await apiClient.post<Result>(path + '/next', { step, fingerprint, model }, { timeout: 325000 })).data
         return
       } catch (err) {
         const delay = delays[retry.value]
@@ -104,7 +105,7 @@ async function load(run = false) {
         if (!active) return
         const latest: Result = (await apiClient.get<Result>(path)).data
         online.value = latest
-        if (latest.fingerprint !== fingerprint) throw new Error('任务内容已变化，请确认后重新启动。')
+        if (latest.model !== model || latest.fingerprint !== fingerprint) throw new Error('任务内容已变化，请确认后重新启动。')
         if (latest.step !== step) return
       }
     }
@@ -125,16 +126,16 @@ onMounted(() => load())
       <span v-if="result">{{ result.model }} · 已分析 {{ result.rows.length }} / {{ result.total }} 条</span>
     </header>
     <div v-if="online" class="source">
-      <button v-if="offline" class="secondary-button" :disabled="busy" @click="offline = undefined; importError = ''">返回智谱进度（{{ online.rows.length }}/{{ online.total }}）</button>
+      <button v-if="offline" class="secondary-button" :disabled="busy" @click="offline = undefined; importError = ''">返回在线结果（{{ online.rows.length }}/{{ online.total }}）</button>
       <label v-else>导入本地复核结果 <input type="file" accept=".json" :disabled="busy" @change="readReview" /></label>
-      <small>{{ offline ? '仅本页预览，刷新后恢复智谱进度。' : '可选择与本任务匹配的 JSON 文件，不上传文件，不覆盖智谱结果。' }}</small>
+      <small>{{ offline ? '仅本页预览，刷新后恢复智谱进度。' : '可选择与本任务匹配的 JSON 文件，不上传文件，不覆盖在线结果。' }}</small>
     </div>
     <p v-if="importError" role="alert">{{ importError }}</p>
     <p v-if="error && !offline" role="alert">{{ error }}</p>
     <template v-if="result">
       <template v-if="!result.summary">
-        <p>仅分析已获授权的内容。启动后将笔记标题、正文、话题、产品信息和评论发送给智谱。已过滤部分个人信息，仍请先检查原文。</p>
-        <p v-if="!result.configured">尚未配置智谱密钥。请在本机服务端配置后刷新。</p>
+        <p>仅分析已获授权的内容。启动后将笔记标题、正文、话题、产品信息和评论发送给{{ result.provider || '智谱' }}。已过滤部分个人信息，仍请先检查原文。</p>
+        <p v-if="!result.configured">尚未配置{{ result.provider || '智谱' }}密钥。请在本机服务端配置后刷新。</p>
         <p v-else-if="online?.mode !== 'single'">本地服务仍为旧版，请重启服务后刷新。</p>
         <div v-else-if="waitSeconds" role="status">
           模型繁忙，{{ waitSeconds }} 秒后自动重试（{{ retry }}/{{ delays.length }}）。已保存 {{ result.rows.length }} 条。
@@ -144,7 +145,7 @@ onMounted(() => load())
           {{ busy ? '正在分析整篇并汇总…' : '整篇分析 · ' + result.total + ' 条' }}
         </button>
         <small v-if="result.rows.length">下方是旧版已保存的 {{ result.rows.length }} 条。整篇校验通过后才会替换。</small>
-        <small>一次请求返回全部逐条判断及整篇建议。仅模型繁忙时自动重试，最多 3 次，可暂停。等待期间请勿重复提交。</small>
+        <small>一次请求返回全部逐条判断及整篇建议。仅智谱返回 1305 时自动重试，最多 3 次，可暂停。等待期间请勿重复提交。</small>
       </template>
       <div v-if="result.rows.length" class="numbers">
         <div v-for="c in counts" :key="c.label" :class="{ negative: c.label === '负面' }">

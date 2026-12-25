@@ -66,7 +66,7 @@ const chooseFile = (event: Event) => {
       <label v-if="mode === 'scrape'" class="field product-info">
         <span>产品补充信息（选填）<small>{{ productInfo.length }} / 2000</small></span>
         <textarea v-model="productInfo" maxlength="2000" rows="3" placeholder="可填写目标品牌、产品名称、已确认的卖点、回复注意事项等。请勿填写账号或个人信息。"></textarea>
-        <small>仅在看板启动 AI 分析时发送给智谱，请勿填写敏感信息。</small>
+        <small>仅在看板启动 AI 分析时发送给看板显示的模型服务商，请勿填写敏感信息。</small>
       </label>
     </section>
     <div v-if="store.error" class="error-card">{{ store.error }}</div>
