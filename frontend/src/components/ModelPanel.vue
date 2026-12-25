@@ -17,6 +17,9 @@ const path = '/tasks/' + props.taskId + '/ai'
 const result = ref<Result>()
 const busy = ref(false)
 const error = ref('')
+const waitSeconds = ref(0)
+const retry = ref(0)
+const delays = [15, 30, 60]
 let active = true
 onBeforeUnmount(() => { active = false })
 const counts = computed(() => {
@@ -29,17 +32,39 @@ const counts = computed(() => {
 })
 const rules: Record<string, string> = { positive: '正面', negative: '负面', neutral: '中性' }
 async function load(run = false) {
+  if (busy.value) return
+  retry.value = 0
   busy.value = true
   error.value = ''
   try {
     result.value = (await apiClient.get<Result>(path)).data
     while (run && active && result.value?.configured && !result.value.summary) {
       const { step, fingerprint } = result.value
-      result.value = (await apiClient.post<Result>(path + '/next', { step, fingerprint }, { timeout: 105000 })).data
+      try {
+        result.value = (await apiClient.post<Result>(path + '/next', { step, fingerprint }, { timeout: 105000 })).data
+        retry.value = 0
+      } catch (err) {
+        const delay = delays[retry.value]
+        if (!(err instanceof Error) || !err.message.includes('HTTP 429 / 1305')) throw err
+        if (!delay) throw new Error('模型仍繁忙，已暂停。已完成的批次已保存，稍后可继续。')
+        retry.value++
+        waitSeconds.value = delay
+        while (active && waitSeconds.value > 0) {
+          await new Promise(resolve => setTimeout(resolve, 1000))
+          if (waitSeconds.value === 0) return
+          waitSeconds.value--
+        }
+        if (!active) return
+        const latest: Result = (await apiClient.get<Result>(path)).data
+        result.value = latest
+        if (latest.fingerprint !== fingerprint) throw new Error('任务内容已变化，请确认后重新启动。')
+        if (latest.step !== step) retry.value = 0
+      }
     }
   } catch (e) {
     error.value = e instanceof Error ? e.message : '请求失败'
   } finally {
+    waitSeconds.value = 0
     busy.value = false
   }
 }
@@ -57,11 +82,15 @@ onMounted(() => load())
       <template v-if="!result.summary">
         <p>仅分析已获授权的内容。启动后将笔记标题、正文、话题、产品信息和评论发送给智谱。已过滤部分个人信息，仍请先检查原文。</p>
         <p v-if="!result.configured">尚未配置智谱密钥。请在本机服务端配置后刷新。</p>
+        <div v-else-if="waitSeconds" role="status">
+          模型繁忙，{{ waitSeconds }} 秒后自动重试（{{ retry }}/{{ delays.length }}）。已保存 {{ result.rows.length }} 条。
+          <button class="secondary-button" @click="waitSeconds = 0">暂停重试</button>
+        </div>
         <button v-else class="primary-button" :disabled="busy" @click="load(true)">
           {{ busy ? (result.rows.length === result.total ? '正在汇总' : '正在分析第 ' + (result.step + 1) + ' 批') :
             error || result.step ? '继续分析' : '开始分析' }}
         </button>
-        <small>每批最多 10 条，最后单独汇总。离开页面后可继续。</small>
+        <small>每批最多 10 条，最后单独汇总。模型繁忙时每步最多自动重试 3 次，离开页面后暂停。</small>
       </template>
       <div v-if="result.rows.length" class="numbers">
         <div v-for="c in counts" :key="c.label" :class="{ negative: c.label === '负面' }">
