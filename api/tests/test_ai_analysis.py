@@ -146,3 +146,20 @@ def test_qwen_isolated(client, monkeypatch):
     assert post.call_args.args[0].startswith('https://dashscope.aliyuncs.com/')
     client.app.state.ai_model = ai.MODEL
     assert client.get(URL).json()['rows'] == []
+
+
+@pytest.mark.parametrize('error, expected', [
+    ({'error': {'code': 'access_denied', 'message': 'Access denied by API-Key restrictions. private'}}, '密钥限制'),
+    ({'code': 'Workspace.AccessDenied'}, '业务空间'),
+    ({'error': {'code': 'Arrearage'}}, '账户状态'),
+    ({'error': {'code': 'AllocationQuota.FreeTierOnly'}}, '免费额度'),
+    ({'error': {'code': 'private', 'message': 'private'}}, '未识别'),
+])
+def test_bailian_errors(monkeypatch, error, expected):
+    from unittest.mock import Mock
+    response = Mock(status_code=403)
+    response.json.return_value = error
+    monkeypatch.setattr(ai.requests, 'post', Mock(return_value=response))
+    with pytest.raises(ai.ServiceError) as exc:
+        ai.check_connection('test-only', ai.QWEN)
+    assert expected in exc.value.message and 'private' not in exc.value.message

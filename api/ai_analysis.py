@@ -68,6 +68,34 @@ class Report(Output):
     summary: Summary
 
 
+def _bailian_error(response):
+    # Only return fixed messages. Provider responses can contain sensitive input.
+    try:
+        body = response.json()
+        error = body.get('error') or body
+        code = error.get('code') or error.get('type')
+        detail = str(error.get('message', '')).lower()
+    except (ValueError, AttributeError):
+        code, detail = None, ''
+    if 'access denied by api-key restrictions' in detail:
+        return '密钥限制 · 请在 API Key 自定义权限中允许 ' + QWEN
+    if 'account is in good standing' in detail:
+        return '请核对百炼账户状态和欠费记录'
+    messages = {
+        'AllocationQuota.FreeTierOnly': '免费额度不可用，请检查北京地域免费额度',
+        'AccessDenied.Unpurchased': '请核对百炼服务开通状态',
+        'Model.AccessDenied': '请检查业务空间对 ' + QWEN + ' 的模型授权',
+        'Workspace.AccessDenied': '请检查密钥所属业务空间的访问权限',
+        'Endpoint.AccessDenied': '请核对业务空间及北京地域接入地址',
+        'Arrearage': '请核对百炼账户状态和欠费记录',
+    }
+    if isinstance(code, str) and code in messages:
+        return code + ' · ' + messages[code]
+    return {401: '请核对北京地域的百炼 API Key',
+            403: '访问被拒绝，具体原因未识别。请在百炼模型监控中查看失败记录',
+            429: '调用受限，请稍后重试'}.get(response.status_code, '请检查服务及额度')
+
+
 def _request(key, payload, timeout, model=MODEL):
     if model not in (QWEN, MODEL):
         raise ValueError('Unsupported model')
@@ -84,6 +112,8 @@ def _request(key, payload, timeout, model=MODEL):
     except (requests.RequestException, UnicodeError):
         raise ServiceError(502, 'AI_CONNECTION', '模型连接失败，请检查网络后重试') from None
     if response.status_code != 200:
+        if qwen:
+            raise ServiceError(502, 'AI_HTTP', f'阿里云百炼 HTTP {response.status_code} · {_bailian_error(response)}')
         try:
             code = str(response.json()['error']['code'])
         except (ValueError, KeyError, TypeError):
@@ -91,12 +121,6 @@ def _request(key, payload, timeout, model=MODEL):
         message = {401: '鉴权失败，请核对控制台中启用的完整 API Key',
                    403: '访问被拒绝，请检查模型权限',
                    429: '调用受限，请稍后重试'}.get(response.status_code, '调用失败，请检查服务及额度')
-        if qwen:
-            if code == 'AllocationQuota.FreeTierOnly':
-                message = '免费额度不可用，请检查北京地域免费额度'
-            elif response.status_code == 401:
-                message = '请核对北京地域的百炼 API Key'
-            raise ServiceError(502, 'AI_HTTP', f'阿里云百炼 HTTP {response.status_code} · {message}')
         if response.status_code == 429:
             message = {'1302': '账户请求过于频繁，请降低调用频率后重试',
                        '1305': '模型当前访问量过大，请稍后重试，无需更换密钥',
