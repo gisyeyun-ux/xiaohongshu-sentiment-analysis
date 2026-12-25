@@ -14,7 +14,7 @@ const detail = ref<TaskDetail | null>(null)
 const error = ref('')
 let timer: number | undefined
 const id = computed(() => String(route.params.id))
-const stages = ['创建任务', '数据获取', '规则分析', '报告生成', '任务完成']
+const stages = ['创建任务', '数据获取', '基础统计', '报告生成', '任务完成']
 const activeStage = computed(() => detail.value?.status === 'completed' ? 5 : detail.value?.status === 'reporting' ? 4 : detail.value?.status === 'analyzing' ? 3 : detail.value?.status === 'scraping' ? 2 : 1)
 
 const load = async () => {

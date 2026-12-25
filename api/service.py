@@ -24,7 +24,8 @@ MAX_TEXT_LENGTH = 10000
 MAX_ACTIVE_SCRAPE_TASKS = 20
 SCRAPE_TASK_THROTTLE_SECONDS = 2
 ALLOWED_CONTENT_TYPES = {'text/csv', 'application/csv', 'application/vnd.ms-excel', 'text/plain', 'application/octet-stream'}
-SENTIMENT_TO_API = {'正面': 'positive', '负面': 'negative', '中性': 'neutral'}
+LABELS = {'positive': '正面', 'negative': '负面', 'neutral': '中性', 'irrelevant': '无关', 'pending': '待分析'}
+CODES = {v: k for k, v in LABELS.items()}
 RUNNING_STATUSES = {'pending', 'waiting_login', 'scraping', 'analyzing', 'reporting'}
 
 
@@ -62,21 +63,52 @@ def task_detail_dict(task):
     return result
 
 
-def comment_to_dict(comment):
+def comment_to_dict(comment, labels):
     return {
         'id': comment.id,
         'username': comment.username,
         'content': comment.content,
         'publishedAtText': comment.published_at_text,
         'likeCount': comment.like_count,
-        'sentiment': comment.sentiment,
+        'sentiment': labels.get(comment.id, 'pending'),
     }
 
 
-def api_analysis(result, comments):
+def model_results(session, task_id, comments, model):
+    """Read the same validated snapshot as /ai. Never trigger a provider call on read."""
+    from api.ai_analysis import analyze
+
+    if not model or not 1 <= len(comments) <= MAX_NOTE_COMMENTS:
+        return {}, None
+    try:
+        state = analyze(session, task_id, '', model=model)
+    except ServiceError as error:
+        if error.code == 'AI_INPUT':
+            return {}, None
+        raise
+    rows = state['rows']
+    if not state['summary'] or [r['id'] for r in rows] != list(range(1, len(comments) + 1)):
+        return {}, None
+    labels = {c.id: CODES[r['label']] for c, r in zip(comments, rows)}
+    return labels, state
+
+
+def distribution(labels):
+    if not labels:
+        return None
+    values = list(labels.values())
+    counts = {key: values.count(key) for key in LABELS if key != 'pending'}
+    relevant = len(values) - counts['irrelevant']
+    result = {key + 'Count': n for key, n in counts.items()}
+    result['relevantCount'] = relevant
+    for key in ('positive', 'neutral', 'negative'):
+        result[key + 'Ratio'] = counts[key] / relevant if relevant else None
+    return result
+
+
+def api_analysis(result, comments, labels):
     stats = result['基础统计']
-    sentiment = result['情感分析']
-    comment_items = [comment_to_dict(comment) for comment in comments]
+    comment_items = [comment_to_dict(comment, labels) for comment in comments]
     hot_comments = sorted(comment_items, key=lambda item: (-item['likeCount'], item['id']))[:10]
     return {
         'statistics': {
@@ -89,14 +121,7 @@ def api_analysis(result, comments):
             'maxCommentLength': stats['最长评论长度'],
             'minCommentLength': stats['最短评论长度'],
         },
-        'sentiment': {
-            'positiveCount': sentiment['正面评论数'],
-            'negativeCount': sentiment['负面评论数'],
-            'neutralCount': sentiment['中性评论数'],
-            'positiveRatio': sentiment['正面评论数'] / stats['总评论数'],
-            'negativeRatio': sentiment['负面评论数'] / stats['总评论数'],
-            'neutralRatio': sentiment['中性评论数'] / stats['总评论数'],
-        },
+        'sentiment': distribution(labels),
         'keywords': [{'word': item['关键词'], 'weight': item['权重']} for item in result['关键词']],
         'hotComments': hot_comments,
         'activeUsers': [{'username': item['用户名'], 'commentCount': item['评论数']} for item in result['活跃用户']],
@@ -124,7 +149,7 @@ def parse_csv(content):
         if dataframe[column].fillna('').astype(str).str.len().gt(MAX_TEXT_LENGTH).any():
             raise ServiceError(400, 'FIELD_TOO_LONG', f'CSV 单元格不能超过 {MAX_TEXT_LENGTH} 个字符')
     analyzer = SentimentAnalyzer(dataframe=dataframe)
-    result = analyzer.run_full_analysis()
+    result = analyzer.run_full_analysis(include_sentiment=False)
     if result is None:
         raise ServiceError(400, 'INVALID_CSV', analyzer.last_error or 'CSV 数据无效')
     return analyzer, result
@@ -164,12 +189,12 @@ def import_task(session, storage_root, filename, content_type, content):
                 content=row['评论内容'],
                 published_at_text=row['发布时间'],
                 like_count=analyzer._parse_likes(row['点赞数']),
-                sentiment=SENTIMENT_TO_API[row['情感倾向']],
+                sentiment='pending',
                 scraped_at=str(row['爬取时间']) if '爬取时间' in analyzer.df.columns and not pd.isna(row['爬取时间']) else None,
             ))
-        session.add(AnalysisResult(task_id=task_id, result_json=json.dumps(result, ensure_ascii=False), engine_version='rules-v1', created_at=now))
+        session.add(AnalysisResult(task_id=task_id, result_json=json.dumps(result, ensure_ascii=False), engine_version='statistics-v2', created_at=now))
         session.add(Artifact(task_id=task_id, artifact_type='source_csv', file_path=str(source_path), file_size=source_path.stat().st_size, created_at=now))
-        session.add(TaskEvent(task_id=task_id, stage='completed', message='CSV 导入与规则分析完成', progress=100, created_at=now))
+        session.add(TaskEvent(task_id=task_id, stage='completed', message='CSV 导入与基础统计完成', progress=100, created_at=now))
         session.commit()
     except Exception:
         session.rollback()
@@ -307,7 +332,7 @@ def generate_report(session, storage_root, task_id):
     task.updated_at = now
     session.add(TaskEvent(task_id=task.id, stage='reporting', message='开始生成 PDF 报告', progress=90, created_at=now))
     session.commit()
-    generator = ReportGenerator(json.loads(stored.result_json), str(report_path))
+    generator = WebReport(json.loads(stored.result_json), str(report_path), None, None)
     if not generator.generate() or not report_path.is_file():
         task.status = 'failed'
         task.error_code = 'REPORT_GENERATION_FAILED'
@@ -332,28 +357,83 @@ def generate_report(session, storage_root, task_id):
     return task, report_path
 
 
-def get_report_path(session, task_id):
+class WebReport(ReportGenerator):
+    """Keep the original PDF layout for factual statistics only."""
+    def __init__(self, data, target, stats, state):
+        super().__init__(data, target)
+        self.stats = stats
+        self.state = state
+
+    def add_overview(self):
+        self._section_title('01', '样本概览')
+        stats = self.analysis_result['基础统计']
+        self.story.append(self._paragraph(' · '.join(
+            f'{key} {stats[key]}' for key in ('总评论数', '用户数', '总点赞数', '平均评论长度'))))
+
+    def add_sentiment_analysis(self):
+        self._section_title('02', 'AI 情感分布')
+        if not self.state:
+            self.story.append(self._paragraph('待分析 · 本报告仅含采集样本的基础统计。'))
+            return
+        stats = self.stats
+        self.story.append(self._paragraph(
+            f"{self.state['model']} · 相关 {stats['relevantCount']} 条 · 无关 {stats['irrelevantCount']} 条（不计入占比）"))
+        if stats['relevantCount']:
+            for key in ('positive', 'negative', 'neutral'):
+                self.story.append(self._paragraph(
+                    f"{LABELS[key]} {stats[key + 'Count']} 条　{stats[key + 'Ratio']:.1%}"))
+        else:
+            self.story.append(self._paragraph('暂无相关评论'))
+        self.story.append(self._paragraph(self.state['summary']['overview']))
+
+    def add_recommendations(self):
+        if not self.state:
+            return
+        self._section_title('07', '优先维护建议', '评论编号对应 CSV 原始顺序，回复前请人工复核')
+        self.story.append(self._paragraph(self.state['summary']['priority']))
+        self.story.append(self._paragraph('依据评论 ' + '、'.join(
+            f'#{i}' for i in self.state['summary']['evidence'])))
+
+
+def render_report(session, task_id, model):
+    # A legacy artifact may contain lexicon counts. Render fresh from the current model.
     get_task(session, task_id)
-    artifact = session.scalar(select(Artifact).where(Artifact.task_id == task_id, Artifact.artifact_type == 'report_pdf'))
-    if artifact is None or not Path(artifact.file_path).is_file():
-        raise ServiceError(409, 'REPORT_NOT_READY', 'PDF 报告尚未生成')
-    return Path(artifact.file_path)
+    stored = session.scalar(select(AnalysisResult).where(AnalysisResult.task_id == task_id))
+    if not stored:
+        raise ServiceError(409, 'REPORT_NOT_READY', '报告尚未就绪')
+    comments = ordered_comments(session, task_id)
+    labels, state = model_results(session, task_id, comments, model)
+    target = io.BytesIO()
+    if not WebReport(json.loads(stored.result_json), target, distribution(labels), state).generate():
+        raise ServiceError(500, 'REPORT_GENERATION_FAILED', 'PDF 报告生成失败')
+    return target.getvalue()
 
 
-def get_analysis(session, task_id):
+def ordered_comments(session, task_id):
+    return session.scalars(select(Comment).where(Comment.task_id == task_id).order_by(Comment.id)).all()
+
+
+def get_analysis(session, task_id, model):
     get_task(session, task_id)
     stored = session.scalar(select(AnalysisResult).where(AnalysisResult.task_id == task_id))
     if stored is None:
         raise ServiceError(409, 'ANALYSIS_NOT_READY', '分析结果尚未生成')
-    comments = session.scalars(select(Comment).where(Comment.task_id == task_id)).all()
-    return api_analysis(json.loads(stored.result_json), comments)
+    comments = ordered_comments(session, task_id)
+    labels, _ = model_results(session, task_id, comments, model)
+    return api_analysis(json.loads(stored.result_json), comments, labels)
 
 
-def list_comments(session, task_id, page, page_size, sentiment=None, keyword=None, sort='id_desc'):
-    get_task(session, task_id)
+def list_comments(session, task_id, page, page_size, sentiment, keyword, sort, model):
+    task = get_task(session, task_id)
+    labels = {}
+    if task.actual_comment_count <= MAX_NOTE_COMMENTS:
+        labels, _ = model_results(session, task_id, ordered_comments(session, task_id), model)
     filters = [Comment.task_id == task_id]
     if sentiment:
-        filters.append(Comment.sentiment == sentiment)
+        if sentiment == 'pending':
+            filters.append(Comment.id.not_in(list(labels)))
+        else:
+            filters.append(Comment.id.in_([i for i, code in labels.items() if code == sentiment]))
     if keyword:
         filters.append(or_(Comment.username.contains(keyword), Comment.content.contains(keyword)))
     order = Comment.like_count.desc() if sort == 'likes_desc' else Comment.id.desc()
@@ -361,16 +441,16 @@ def list_comments(session, task_id, page, page_size, sentiment=None, keyword=Non
     comments = session.scalars(
         select(Comment).where(*filters).order_by(order).offset((page - 1) * page_size).limit(page_size)
     ).all()
-    return {'items': [comment_to_dict(comment) for comment in comments], 'page': page, 'pageSize': page_size, 'total': total}
+    return {'items': [comment_to_dict(comment, labels) for comment in comments], 'page': page, 'pageSize': page_size, 'total': total}
 
 
-def build_export(session, task_id):
+def build_export(session, task_id, model):
     task = get_task(session, task_id)
     comments = session.scalars(select(Comment).where(Comment.task_id == task_id).order_by(Comment.id)).all()
     output = io.StringIO(newline='')
     writer = csv.writer(output)
     writer.writerow(['序号', '用户名', '评论内容', '发布时间', '点赞数', '情感倾向'])
-    labels = {'positive': '正面', 'negative': '负面', 'neutral': '中性'}
+    labels, _ = model_results(session, task_id, comments, model)
     for index, comment in enumerate(comments, 1):
         writer.writerow([
             index,
@@ -378,6 +458,6 @@ def build_export(session, task_id):
             safe_csv_cell(comment.content),
             safe_csv_cell(comment.published_at_text),
             comment.like_count,
-            labels[comment.sentiment],
+            LABELS[labels.get(comment.id, 'pending')],
         ])
     return task, ('\ufeff' + output.getvalue()).encode('utf-8')

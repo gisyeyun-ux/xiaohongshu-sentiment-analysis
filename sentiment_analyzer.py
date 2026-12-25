@@ -188,7 +188,7 @@ class SentimentAnalyzer:
         self.analysis_result['时间分布'] = time_dist
         return time_dist
 
-    def run_full_analysis(self):
+    def run_full_analysis(self, *, include_sentiment=True):
         """运行完整分析"""
         print("开始舆情分析...")
 
@@ -198,8 +198,8 @@ class SentimentAnalyzer:
         print("1. 基础统计分析...")
         self.basic_statistics()
 
-        print("2. 情感分析...")
-        self.sentiment_analysis()
+        if include_sentiment:
+            self.sentiment_analysis()
 
         print("3. 关键词提取...")
         self.keyword_extraction()

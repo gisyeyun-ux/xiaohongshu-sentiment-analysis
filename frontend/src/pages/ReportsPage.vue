@@ -22,7 +22,7 @@ const regenerate = async (id: string) => {
 
 <template>
   <div class="page-stack">
-    <PageHeader eyebrow="REPORT LIBRARY" title="报告中心" description="集中管理分析报告与结构化评论数据。" />
+    <PageHeader eyebrow="REPORT LIBRARY" title="报告中心" description="下载时读取当前模型结果。尚未完成 AI 分析的任务仅提供基础统计和待分析评论。" />
     <div v-if="store.error" class="error-card">{{ store.error }}</div>
     <section class="report-grid">
       <article v-for="task in store.tasks.filter(item => item.status === 'completed')" :key="task.id" class="report-card">

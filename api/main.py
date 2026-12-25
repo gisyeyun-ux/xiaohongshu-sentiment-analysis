@@ -7,12 +7,12 @@ from pathlib import Path
 
 from fastapi import Depends, FastAPI, File, Query, UploadFile
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field
 
 from sample_limits import MAX_NOTE_COMMENTS
 from api.database import Base, create_database_engine, create_session_factory, default_database_url
-from api.service import MAX_UPLOAD_SIZE, ServiceError, build_export, cancel_task, create_scrape_task, generate_report, get_analysis, get_report_path, import_task, list_comments, list_tasks, retry_task, task_detail, task_to_dict
+from api.service import MAX_UPLOAD_SIZE, ServiceError, build_export, cancel_task, create_scrape_task, get_analysis, render_report, import_task, list_comments, list_tasks, retry_task, task_detail, task_to_dict
 
 
 class CreateScrapeTaskRequest(BaseModel):
@@ -106,23 +106,23 @@ def create_app(database_url=None, storage_root=None):
 
     @app.get('/api/v1/tasks/{task_id}/analysis')
     def analysis(task_id: str, session=Depends(get_session)):
-        return get_analysis(session, task_id)
+        return get_analysis(session, task_id, app.state.ai_model)
 
     @app.get('/api/v1/tasks/{task_id}/comments')
     def comments(
         task_id: str,
         page: int = Query(1, ge=1),
         page_size: int = Query(20, alias='pageSize', ge=1, le=100),
-        sentiment: str | None = Query(None, pattern='^(positive|negative|neutral)$'),
+        sentiment: str | None = Query(None, pattern='^(positive|negative|neutral|irrelevant|pending)$'),
         keyword: str | None = Query(None, max_length=100),
         sort: str = Query('id_desc', pattern='^(id_desc|likes_desc)$'),
         session=Depends(get_session),
     ):
-        return list_comments(session, task_id, page, page_size, sentiment, keyword, sort)
+        return list_comments(session, task_id, page, page_size, sentiment, keyword, sort, app.state.ai_model)
 
     @app.get('/api/v1/tasks/{task_id}/export.csv')
     def export_csv(task_id: str, session=Depends(get_session)):
-        task, content = build_export(session, task_id)
+        task, content = build_export(session, task_id, app.state.ai_model)
         filename = f'{task.id}-comments.csv'
         return Response(
             content=content,
@@ -132,15 +132,15 @@ def create_app(database_url=None, storage_root=None):
 
     @app.post('/api/v1/tasks/{task_id}/report')
     def create_report(task_id: str, session=Depends(get_session)):
-        task, report_path = generate_report(session, app.state.storage_root, task_id)
-        result = task_to_dict(task)
-        result['reportSize'] = report_path.stat().st_size
-        return result
+        data = render_report(session, task_id, app.state.ai_model)
+        return {**task_detail(session, task_id), 'reportSize': len(data)}
 
     @app.get('/api/v1/tasks/{task_id}/report.pdf')
     def report_pdf(task_id: str, session=Depends(get_session)):
-        report_path = get_report_path(session, task_id)
-        return FileResponse(report_path, media_type='application/pdf', filename=f'{task_id}-report.pdf')
+        data = render_report(session, task_id, app.state.ai_model)
+        return Response(content=data, media_type='application/pdf',
+                        headers={'Content-Disposition': f'attachment; filename="{task_id}-report.pdf"',
+                                 'Cache-Control': 'no-store'})
 
     @app.get('/api/v1/browser/status')
     def browser_status():

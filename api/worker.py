@@ -9,7 +9,7 @@ from sqlalchemy import delete, select, update
 from sample_limits import MAX_NOTE_COMMENTS
 from api.database import create_database_engine, create_session_factory, default_database_url
 from api.models import NoteContext, AnalysisResult, Artifact, Comment, Task, TaskEvent
-from api.service import SENTIMENT_TO_API, generate_report, utc_now
+from api.service import generate_report, utc_now
 from safety import safe_csv_cell
 from sentiment_analyzer import SentimentAnalyzer
 from xhs_scraper import XHSCommentScraper
@@ -110,7 +110,7 @@ class DatabaseWorker:
                 self._set_stage(session, task, 'analyzing', 65, f'已采集 {len(comments)} 条评论，开始分析')
                 dataframe = pd.DataFrame(comments)
                 analyzer = SentimentAnalyzer(dataframe=dataframe)
-                result = analyzer.run_full_analysis()
+                result = analyzer.run_full_analysis(include_sentiment=False)
                 if result is None:
                     raise ValueError(analyzer.last_error or '评论分析失败')
                 session.refresh(task)
@@ -170,11 +170,11 @@ class DatabaseWorker:
                 content=str(row['评论内容']),
                 published_at_text=str(row['发布时间']),
                 like_count=analyzer._parse_likes(row['点赞数']),
-                sentiment=SENTIMENT_TO_API[row['情感倾向']],
+                sentiment='pending',
                 scraped_at=str(row.get('爬取时间', '')) or None,
             ))
         now = utc_now()
-        session.add(AnalysisResult(task_id=task.id, result_json=json.dumps(result, ensure_ascii=False), engine_version='rules-v1', created_at=now))
+        session.add(AnalysisResult(task_id=task.id, result_json=json.dumps(result, ensure_ascii=False), engine_version='statistics-v2', created_at=now))
         artifact = session.scalar(select(Artifact).where(Artifact.task_id == task.id, Artifact.artifact_type == 'source_csv'))
         if artifact is None:
             artifact = Artifact(task_id=task.id, artifact_type='source_csv', file_path=str(source_path), file_size=0, created_at=now)

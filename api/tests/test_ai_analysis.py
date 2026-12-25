@@ -163,3 +163,32 @@ def test_bailian_errors(monkeypatch, error, expected):
     with pytest.raises(ai.ServiceError) as exc:
         ai.check_connection('test-only', ai.QWEN)
     assert expected in exc.value.message and 'private' not in exc.value.message
+
+
+def test_model_labels_across_views(client, monkeypatch):
+    from api.service import distribution
+    assert distribution({1: 'irrelevant'})['negativeRatio'] is None
+    data = '用户名,评论内容,发布时间,点赞数' + chr(10)
+    data += chr(10).join(f'测试,好看{i},今天,{i}' for i in range(4))
+    task = client.post('/api/v1/tasks/import', files={'file': ('sample.csv', data.encode(), 'text/csv')}).json()
+    url = '/api/v1/tasks/' + task['id']
+    original = client.get(url + '/ai').json()
+    assert '待分析' in client.get(url + '/export.csv').content.decode('utf-8-sig')
+    labels = ['正面', '负面', '中性', '无关']
+    rows = [dict(row(i), label=label, risk='低' if label == '负面' else '无')
+            for i, label in enumerate(labels, 1)]
+    def generate(*args):
+        return dict(rows=rows, summary=dict(overview='样本 <&>', priority='回复', evidence=[2]))
+    monkeypatch.setattr(ai, 'generate', generate)
+    response = client.post(url + '/ai/next', json=dict(step=0, fingerprint=original['fingerprint']))
+    assert response.status_code == 200
+    assert 'rule' not in response.json()['rows'][0]
+    report = client.get(url + '/analysis').json()
+    assert report['sentiment']['negativeRatio'] == pytest.approx(1/3)
+    assert report['sentiment']['irrelevantCount'] == 1
+    assert report['hotComments'][0]['sentiment'] == 'irrelevant'
+    assert client.get(url + '/comments?sentiment=irrelevant').json()['items'][0]['content'] == '好看3'
+    assert client.get(url + '/comments?sentiment=negative').json()['items'][0]['content'] == '好看1'
+    csv = client.get(url + '/export.csv').content.decode('utf-8-sig')
+    assert [line.split(',')[-1] for line in csv.splitlines()[1:]] == labels
+    assert client.get(url + '/report.pdf').content.startswith(b'%PDF')

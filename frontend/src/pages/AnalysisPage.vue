@@ -16,15 +16,6 @@ const analysis = ref<AnalysisResult | null>(null)
 const error = ref('')
 const taskId = String(route.params.id)
 
-const sentimentOption = computed<EChartsOption>(() => ({
-  tooltip: { trigger: 'item' },
-  legend: { bottom: 0, icon: 'circle', textStyle: { color: '#6e716b' } },
-  series: [{ type: 'pie', radius: ['58%', '78%'], center: ['50%', '44%'], label: { show: false }, data: [
-    { value: analysis.value?.sentiment.positiveCount || 0, name: '正面', itemStyle: { color: '#277a68' } },
-    { value: analysis.value?.sentiment.neutralCount || 0, name: '中性', itemStyle: { color: '#d6a84f' } },
-    { value: analysis.value?.sentiment.negativeCount || 0, name: '负面', itemStyle: { color: '#c84632' } },
-  ] }],
-}))
 const timeOption = computed<EChartsOption>(() => ({
   grid: { left: 36, right: 18, top: 24, bottom: 28 }, tooltip: { trigger: 'axis' },
   xAxis: { type: 'category', data: Object.keys(analysis.value?.timeDistribution || {}), axisLine: { lineStyle: { color: '#d9d7cf' } }, axisTick: { show: false } },
@@ -39,11 +30,12 @@ onMounted(async () => {
 
 <template>
   <div v-if="analysis" class="page-stack">
-    <PageHeader eyebrow="COMMENT ANALYSIS" title="分析看板" description="可单独启动模型研判。CSV 和 PDF 仍使用原词表结果。">
+    <PageHeader eyebrow="COMMENT ANALYSIS" title="分析看板" description="情感标签、评论筛选及导出均采用当前模型的完整结果。">
+      <a class="secondary-button" :href="taskApi.reportUrl(taskId)"><Download :size="16" />下载 PDF</a>
       <a class="secondary-button" :href="taskApi.exportCsvUrl(taskId)"><Download :size="16" />导出 CSV</a><button class="primary-button" @click="router.push(`/tasks/${taskId}/comments`)">查看评论 <ArrowRight :size="16" /></button>
     </PageHeader>
     <ModelPanel :key="taskId" :task-id="taskId" />
-    <h2>本地词表分析</h2>
+    <h2>样本基础统计</h2>
     <section class="metrics-grid analysis-metrics">
       <MetricCard label="评论总数" :value="String(analysis.statistics.commentCount || 0)" meta="本次实采" :icon="MessageSquare" />
       <MetricCard label="独立用户" :value="String(analysis.statistics.userCount || 0)" meta="去重用户数" :icon="Users" />
@@ -51,8 +43,6 @@ onMounted(async () => {
       <MetricCard label="平均字数" :value="Number(analysis.statistics.averageCommentLength || 0).toFixed(1)" meta="每条评论" tone="gold" :icon="ThumbsUp" />
     </section>
     <section class="analysis-grid">
-      <article class="panel"><div class="panel-header"><div><span class="eyebrow">SENTIMENT MIX</span><h3>情感分布</h3></div><span class="rule-tag">规则分析</span></div><EChart :option="sentimentOption" height="310px" /><div class="sentiment-summary"><div><span class="positive-dot" />正面 <strong>{{ (analysis.sentiment.positiveRatio * 100).toFixed(1) }}%</strong></div><div><span class="neutral-dot" />中性 <strong>{{ (analysis.sentiment.neutralRatio * 100).toFixed(1) }}%</strong></div><div><span class="negative-dot" />负面 <strong>{{ (analysis.sentiment.negativeRatio * 100).toFixed(1) }}%</strong></div></div></article>
-      <article class="panel insight-card"><span class="eyebrow">ANALYSIS SUMMARY</span><h3>情感概览</h3><p>正面评论 <strong>{{ analysis.sentiment.positiveCount }}</strong> 条，负面评论 <strong>{{ analysis.sentiment.negativeCount }}</strong> 条，中性评论 <strong>{{ analysis.sentiment.neutralCount }}</strong> 条。</p><div class="risk-line"><span>负面占比</span><strong>{{ (analysis.sentiment.negativeRatio * 100).toFixed(1) }}%</strong></div><small>结合高频关键词和热门评论进一步核查具体反馈。</small></article>
       <article class="panel keyword-panel"><div class="panel-header"><div><span class="eyebrow">KEYWORD SIGNAL</span><h3>高频关键词</h3></div></div><div class="keyword-list"><div v-for="(keyword, index) in analysis.keywords" :key="keyword.word"><span class="keyword-rank">0{{ index + 1 }}</span><strong>{{ keyword.word }}</strong><div><i :style="{ width: `${keyword.weight}%` }" /></div><em>{{ keyword.weight }}</em></div></div></article>
       <article class="panel"><div class="panel-header"><div><span class="eyebrow">VOLUME TREND</span><h3>评论时间分布</h3></div></div><EChart :option="timeOption" height="300px" /></article>
     </section>

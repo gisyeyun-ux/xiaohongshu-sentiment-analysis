@@ -55,15 +55,15 @@ class ApiTestCase(unittest.TestCase):
 
         analysis = self.client.get(f"/api/v1/tasks/{task['id']}/analysis").json()
         self.assertEqual(analysis['statistics']['totalLikes'], 14000)
-        self.assertEqual(analysis['sentiment']['positiveCount'], 1)
-        self.assertEqual(analysis['sentiment']['negativeCount'], 1)
+        self.assertIsNone(analysis['sentiment'])
+        self.assertTrue(all(c['sentiment'] == 'pending' for c in analysis['hotComments']))
 
         comments = self.client.get(
             f"/api/v1/tasks/{task['id']}/comments",
             params={'sentiment': 'negative', 'sort': 'likes_desc'},
         ).json()
-        self.assertEqual(comments['total'], 1)
-        self.assertEqual(comments['items'][0]['likeCount'], 2000)
+        self.assertEqual(comments['total'], 0)
+        self.assertEqual(self.client.get(f"/api/v1/tasks/{task['id']}/comments?sentiment=pending").json()['total'], 3)
 
         exported = self.client.get(f"/api/v1/tasks/{task['id']}/export.csv")
         self.assertEqual(exported.status_code, 200)

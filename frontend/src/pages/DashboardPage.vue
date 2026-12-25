@@ -44,7 +44,7 @@ onMounted(async () => {
       <aside class="quick-panel">
         <div class="panel-header"><div><span class="eyebrow">QUICK START</span><h3>快速发起</h3></div></div>
         <button class="quick-action primary" @click="router.push('/tasks?mode=scrape')"><span><MonitorCheck :size="20" /></span><div><strong>采集笔记评论</strong><p>输入小红书链接，创建采集任务</p></div><ArrowRight :size="17" /></button>
-        <button class="quick-action" @click="router.push('/tasks?mode=import')"><span><UploadCloud :size="20" /></span><div><strong>导入 CSV 数据</strong><p>上传已有评论，直接开始规则分析</p></div><ArrowRight :size="17" /></button>
+        <button class="quick-action" @click="router.push('/tasks?mode=import')"><span><UploadCloud :size="20" /></span><div><strong>导入 CSV 数据</strong><p>导入后在看板启动 AI 分析（最多 50 条）</p></div><ArrowRight :size="17" /></button>
         <div class="browser-card"><div><MonitorCheck :size="19" /><strong>浏览器环境</strong></div><p>{{ browserMessage }}</p></div>
       </aside>
     </section>

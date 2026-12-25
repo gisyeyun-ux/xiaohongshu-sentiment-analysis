@@ -182,9 +182,11 @@ def analyze(session, task_id, key, request=None, model=MODEL):
     context = session.get(NoteContext, task_id)
     comments = list(session.scalars(select(Comment).where(Comment.task_id == task_id)
                                    .order_by(Comment.id).limit(MAX_NOTE_COMMENTS + 1)))
-    if (task.status != 'completed' or task.source_type != 'scrape' or not context
+    if task.source_type == 'csv_import':
+        context = NoteContext(task_id=task_id, snapshot={'title': ''}, product_info='')
+    if (task.status != 'completed' or not context
             or not context.snapshot or not 1 <= len(comments) <= MAX_NOTE_COMMENTS):
-        raise ServiceError(409, 'AI_INPUT', '仅支持已完成、含笔记信息和 1 至 50 条评论的链接任务')
+        raise ServiceError(409, 'AI_INPUT', '此任务仅展示基础统计。AI 分析需 1 至 50 条评论，链接任务还需笔记信息。')
     note, items = inputs(context, comments)
     # The review file identifies the same input across providers. Keep the legacy hash.
     digest = hashlib.sha256(json.dumps([MODEL, POLICY, SUMMARY, note, items], sort_keys=True).encode()).hexdigest()
@@ -215,5 +217,5 @@ def analyze(session, task_id, key, request=None, model=MODEL):
         session.commit()
     return {'mode': 'single', 'configured': bool(key), 'provider': provider, 'model': model, 'fingerprint': digest, 'step': step,
             'total': len(items), 'summary': record.summary,
-            'rows': [dict(row, content=c.content, likes=c.like_count, rule=c.sentiment)
+            'rows': [dict(row, content=c.content, likes=c.like_count)
                      for row, c in zip(record.rows, comments)]}

@@ -18,7 +18,7 @@ export interface CommentItem {
   content: string
   publishedAtText: string
   likeCount: number
-  sentiment: 'positive' | 'negative' | 'neutral'
+  sentiment: 'positive' | 'negative' | 'neutral' | 'irrelevant' | 'pending'
 }
 
 export interface AnalysisResult {
@@ -32,13 +32,15 @@ export interface AnalysisResult {
     maxCommentLength: number
     minCommentLength: number
   }
-  sentiment: {
+  sentiment: null | {
+    irrelevantCount: number
+    relevantCount: number
     positiveCount: number
     negativeCount: number
     neutralCount: number
-    positiveRatio: number
-    negativeRatio: number
-    neutralRatio: number
+    positiveRatio: number | null
+    negativeRatio: number | null
+    neutralRatio: number | null
   }
   keywords: Array<{ word: string; weight: number }>
   hotComments: CommentItem[]
