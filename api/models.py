@@ -1,4 +1,4 @@
-from sqlalchemy import ForeignKey, Index, Integer, String, Text
+from sqlalchemy import JSON, ForeignKey, Index, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from api.database import Base
@@ -24,6 +24,15 @@ class Task(Base):
     analysis_result: Mapped['AnalysisResult | None'] = relationship(cascade='all, delete-orphan')
     artifacts: Mapped[list['Artifact']] = relationship(cascade='all, delete-orphan')
     events: Mapped[list['TaskEvent']] = relationship(cascade='all, delete-orphan')
+
+
+class NoteContext(Base):
+    """Optional task snapshot. Existing tasks can remain without a row."""
+    __tablename__ = 'note_contexts'
+
+    task_id: Mapped[str] = mapped_column(ForeignKey('tasks.id', ondelete='CASCADE'), primary_key=True)
+    product_info: Mapped[str] = mapped_column(Text, default='')
+    snapshot: Mapped[dict | None] = mapped_column(JSON)
 
 
 class Comment(Base):

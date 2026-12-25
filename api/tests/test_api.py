@@ -90,6 +90,25 @@ class ApiTestCase(unittest.TestCase):
         self.assertEqual(response.status_code, 404)
         self.assertEqual(response.json(), {'code': 'TASK_NOT_FOUND', 'message': '任务不存在'})
 
+    def test_product_info_is_optional_and_task_scoped(self):
+        url = 'https://www.xiaohongshu.com/explore/note42'
+        response = self.client.post('/api/v1/tasks/scrape', json={'noteUrl': url, 'productInfo': '  目标产品  '})
+        self.assertEqual(response.status_code, 201)
+        detail = self.client.get('/api/v1/tasks/' + response.json()['id']).json()
+        self.assertEqual(detail['productInfo'], '目标产品')
+        self.assertEqual(detail['noteId'], 'note42')
+        self.assertIsNone(detail['note'])
+        self.assertNotIn('productInfo', self.client.get('/api/v1/tasks').json()['items'][0])
+        self.assertEqual(self.client.post('/api/v1/tasks/scrape', json={'noteUrl': url, 'productInfo': 'a'*2001}).status_code, 422)
+
+    def test_reads_note_tags_in_order(self):
+        scraper = XHSCommentScraper()
+        scraper.driver = Mock()
+        scraper.driver.find_elements.side_effect = [[Mock(text='标题')], [Mock(text='正文 #早八#早餐 #早八')]]
+        note = scraper._read_note()
+        self.assertEqual(note['tags'], ['早八', '早餐'])
+        self.assertEqual(note['title'], '标题')
+
     def test_note_sample_limits(self):
         payload = {'noteUrl': 'https://www.xiaohongshu.com/explore/sample'}
         for n in [0, 51, 2.5, True]:
@@ -249,7 +268,24 @@ class WorkerTestCase(unittest.TestCase):
         self.app.state.engine.dispose()
         self.temp_dir.cleanup()
 
+    def test_empty_page_is_distinct_from_unreadable(self):
+        worker = DatabaseWorker(self.app.state.session_factory, self.app.state.storage_root, lambda: self.fake_scraper)
+        self.fake_scraper.scrape_comments = Mock(return_value=[])
+        self.fake_scraper.note_snapshot = {'title': '标题', 'body': '', 'tags': []}
+        url = '/api/v1/tasks/' + self.task_id
+        for empty, expected in [(True, 'NO_COMMENTS'), (False, 'WORKER_FAILED')]:
+            self.fake_scraper.empty_confirmed = empty
+            self.assertTrue(worker.run_once())
+            detail = self.client.get(url).json()
+            self.assertEqual(detail['errorCode'], expected)
+            self.assertEqual(detail['note'], self.fake_scraper.note_snapshot)
+            self.assertEqual(self.client.get(url + '/analysis').status_code, 409)
+            if empty:
+                self.client.post(url + '/retry')
+                self.assertIsNone(self.client.get(url).json()['note'])
+
     def test_worker_claims_database_task_and_persists_results(self):
+        self.fake_scraper.note_snapshot = {'title': '测试笔记', 'body': '正文 #早餐', 'tags': ['早餐']}
         worker = DatabaseWorker(self.app.state.session_factory, self.app.state.storage_root, lambda: self.fake_scraper)
         self.assertTrue(worker.run_once())
         with self.app.state.session_factory() as session:
@@ -258,6 +294,9 @@ class WorkerTestCase(unittest.TestCase):
             self.assertEqual(task.actual_comment_count, 2)
             artifact_types = set(session.scalars(select(Artifact.artifact_type).where(Artifact.task_id == self.task_id)).all())
             self.assertEqual(artifact_types, {'source_csv', 'report_pdf'})
+        detail = self.client.get('/api/v1/tasks/' + self.task_id).json()
+        self.assertEqual(detail['note'], self.fake_scraper.note_snapshot)
+        self.assertEqual(detail['sourceName'], '测试笔记')
         self.assertTrue(self.fake_scraper.closed)
         self.assertEqual(self.client.get(f'/api/v1/tasks/{self.task_id}/analysis').status_code, 200)
 

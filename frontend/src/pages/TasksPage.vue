@@ -13,6 +13,7 @@ const store = useTaskStore()
 const route = useRoute()
 const mode = ref<'scrape' | 'import'>(route.query.mode === 'import' ? 'import' : 'scrape')
 const noteUrl = ref('')
+const productInfo = ref('')
 const maxComments = ref(50)
 const file = ref<File>()
 const keyword = ref('')
@@ -32,8 +33,12 @@ const submit = async () => {
   if (file.value && file.value.size > 10 * 1024 * 1024) return ElMessage.warning('CSV 文件不能超过 10 MB')
   submitting.value = true
   try {
-    if (mode.value === 'scrape') await taskApi.createScrape({ noteUrl: noteUrl.value, maxComments: maxComments.value })
+    if (mode.value === 'scrape') await taskApi.createScrape({ noteUrl: noteUrl.value, maxComments: maxComments.value, productInfo: productInfo.value.trim() })
     else await taskApi.importCsv(file.value!)
+    if (mode.value === 'scrape') {
+      productInfo.value = ''
+      noteUrl.value = ''
+    }
     ElMessage.success('任务创建成功')
     await refresh()
   } catch (error) {
@@ -58,6 +63,11 @@ const chooseFile = (event: Event) => {
       <div class="mode-tabs"><button :class="{ active: mode === 'scrape' }" @click="mode = 'scrape'"><Link2 :size="17" />链接采集</button><button :class="{ active: mode === 'import' }" @click="mode = 'import'"><FileUp :size="17" />CSV 导入</button></div>
       <div v-if="mode === 'scrape'" class="task-form-grid"><label class="field wide"><span>小红书笔记链接</span><input v-model="noteUrl" placeholder="https://www.xiaohongshu.com/explore/..." /></label><label class="field"><span>评论上限（1～50）</span><input v-model.number="maxComments" type="number" min="1" max="50" /></label><button class="primary-button form-submit" :disabled="submitting" @click="submit"><Plus :size="17" />{{ submitting ? '创建中' : '创建任务' }}</button></div>
       <div v-else class="upload-row"><label class="upload-zone"><input type="file" accept=".csv,text/csv" @change="chooseFile" /><FileUp :size="22" /><span>{{ file?.name || '点击选择 UTF-8 CSV 文件' }}</span><small>不能超过 10 MB，需包含用户名、评论内容、发布时间和点赞数字段</small></label><button class="primary-button" :disabled="submitting" @click="submit"><Plus :size="17" />{{ submitting ? '上传中' : '导入并分析' }}</button></div>
+      <label v-if="mode === 'scrape'" class="field product-info">
+        <span>产品补充信息（选填）<small>{{ productInfo.length }} / 2000</small></span>
+        <textarea v-model="productInfo" maxlength="2000" rows="3" placeholder="可填写目标品牌、产品名称、已确认的卖点、回复注意事项等。请勿填写账号或个人信息。"></textarea>
+        <small>仅保存到本次任务。当前仍使用词表分析，不会将内容发送给大模型。</small>
+      </label>
     </section>
     <div v-if="store.error" class="error-card">{{ store.error }}</div>
     <section class="panel">
@@ -66,3 +76,10 @@ const chooseFile = (event: Event) => {
     </section>
   </div>
 </template>
+
+<style scoped>
+.product-info { display:block; margin-top:16px; color:var(--muted); font-size:14px }
+.product-info span { display:flex; justify-content:space-between; font-size:12px }
+.product-info textarea { display:block; width:100%; resize:vertical; margin-bottom:5px; padding:10px 12px; background:#f7f5ef; border:1px solid #d7d4ca; border-radius:6px; font:inherit; line-height:1.6 }
+.product-info textarea:focus { outline:1px solid var(--ink); background:white }
+</style>

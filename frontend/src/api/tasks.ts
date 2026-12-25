@@ -28,7 +28,7 @@ export const taskApi = {
   async comments(id: string, params?: Record<string, string | number>): Promise<CommentItem[]> {
     return fetchAllPages<CommentItem>(`/tasks/${id}/comments`, params)
   },
-  async createScrape(payload: { noteUrl: string; maxComments: number }): Promise<TaskSummary> {
+  async createScrape(payload: { noteUrl: string; maxComments: number; productInfo?: string }): Promise<TaskSummary> {
     const { data } = await apiClient.post<TaskSummary>('/tasks/scrape', payload)
     return data
   },

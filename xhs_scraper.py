@@ -23,6 +23,11 @@ from sample_limits import MAX_NOTE_COMMENTS
 from safety import safe_csv_cell, validate_xhs_note_url, validate_xhs_page_url
 
 
+def extract_tags(body):
+    """Preserve first appearance, including adjacent hashtags."""
+    return list(dict.fromkeys(re.findall(r'#([^\s#，。！？、,;；]+)', body)))
+
+
 class XHSCommentScraper:
     MAX_COMMENTS = MAX_NOTE_COMMENTS
     MAX_SCROLL_ATTEMPTS = 100
@@ -56,6 +61,22 @@ class XHSCommentScraper:
         self.driver.set_page_load_timeout(60)
         self.driver.set_script_timeout(30)
 
+    def _read_note(self):
+        # Read visible note elements only, never the surrounding comment text.
+        def visible_text(selector):
+            for element in self.driver.find_elements(By.CSS_SELECTOR, selector):
+                try:
+                    if element.is_displayed() and element.text.strip():
+                        return element.text.strip()
+                except Exception:
+                    continue
+            return ''
+
+        title = visible_text('#detail-title, .note-content .title')
+        body = visible_text('#detail-desc, .note-content .desc')
+        tags = extract_tags(body)
+        return {'title': title, 'body': body, 'tags': tags}
+
     def scrape_comments(self, note_url, max_comments=MAX_NOTE_COMMENTS, scroll_pause=2, wait_for_login=300):
         """
         爬取评论
@@ -87,6 +108,8 @@ class XHSCommentScraper:
         else:
             print("已复用现有登录状态，无需重复扫码\n")
 
+        self.note_snapshot = self._read_note()
+        self.empty_confirmed = False
         # 滚动加载更多评论
         print("开始滚动加载评论...")
 
@@ -148,6 +171,16 @@ class XHSCommentScraper:
 
         # 解析评论数据
         self._parse_comments(max_comments)
+        if not self.note_snapshot['body'] or not self.note_snapshot['title']:
+            refreshed = self._read_note()
+            for key in ('title', 'body', 'tags'):
+                if not self.note_snapshot[key]:
+                    self.note_snapshot[key] = refreshed[key]
+        if not self.comments and comment_container:
+            self.empty_confirmed = any(
+                line.strip() in {'暂无评论', '还没有评论', '共 0 条评论', '共0条评论'}
+                for line in str(comment_container.text).splitlines()
+            )
 
         return self.comments
 
@@ -286,9 +319,7 @@ class XHSCommentScraper:
             comment_selectors = [
                 '[class*="comment-item"]',
                 '[class*="CommentItem"]',
-                '[class*="note-comment"]',
-                'div[class*="comment"]',
-                '[class*="Comment"]',
+                '.note-comment-item',
                 'li[class*="comment"]',
                 '[data-v*="comment"]',
             ]

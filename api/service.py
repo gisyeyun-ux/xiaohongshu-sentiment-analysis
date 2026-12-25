@@ -4,13 +4,14 @@ import json
 import shutil
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from urllib.parse import urlsplit
 from uuid import uuid4
 
 import pandas as pd
 from sqlalchemy import func, or_, select
 
 from sample_limits import MAX_NOTE_COMMENTS
-from api.models import AnalysisResult, Artifact, Comment, Task, TaskEvent
+from api.models import NoteContext, AnalysisResult, Artifact, Comment, Task, TaskEvent
 from report_generator import ReportGenerator
 from safety import safe_csv_cell, validate_xhs_note_url
 from sentiment_analyzer import SentimentAnalyzer
@@ -177,7 +178,7 @@ def import_task(session, storage_root, filename, content_type, content):
     return task
 
 
-def create_scrape_task(session, note_url, max_comments):
+def create_scrape_task(session, note_url, max_comments, product_info=''):
     try:
         normalized_url = validate_xhs_note_url(note_url)
     except ValueError as exc:
@@ -211,6 +212,8 @@ def create_scrape_task(session, note_url, max_comments):
         updated_at=now,
     )
     session.add(task)
+    session.flush()
+    session.add(NoteContext(task_id=task.id, product_info=product_info.strip()))
     session.add(TaskEvent(task_id=task.id, stage='pending', message='采集任务已创建，等待 Worker 处理', progress=0, created_at=now))
     session.commit()
     return task
@@ -242,6 +245,12 @@ def task_detail(session, task_id):
     task = get_task(session, task_id)
     events = session.scalars(select(TaskEvent).where(TaskEvent.task_id == task_id).order_by(TaskEvent.created_at)).all()
     result = task_detail_dict(task)
+    if task.source_type == 'scrape':
+        context = session.get(NoteContext, task.id)
+        result['noteId'] = urlsplit(task.source_url).path.rstrip('/').split('/')[-1]
+        result['productInfo'] = context.product_info if context else ''
+        result['note'] = context.snapshot if context else None
+        result['errorCode'] = task.error_code
     result['events'] = [
         {'stage': event.stage, 'message': event.message, 'progress': event.progress, 'createdAt': event.created_at}
         for event in events
@@ -270,6 +279,9 @@ def retry_task(session, task_id):
     if task.source_type != 'scrape':
         raise ServiceError(409, 'TASK_NOT_RETRYABLE', 'CSV 导入任务不支持重试')
     now = utc_now()
+    context = session.get(NoteContext, task_id)
+    if context:
+        context.snapshot = None
     task.status = 'pending'
     task.progress = 0
     task.actual_comment_count = 0

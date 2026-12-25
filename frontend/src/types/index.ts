@@ -54,6 +54,10 @@ export interface TaskEvent {
 }
 
 export interface TaskDetail extends TaskSummary {
+  noteId?: string
+  productInfo?: string
+  note?: { title: string; body: string; tags: string[] } | null
+  errorCode?: string | null
   sourceUrl?: string
   requestedCommentCount?: number
   events?: TaskEvent[]

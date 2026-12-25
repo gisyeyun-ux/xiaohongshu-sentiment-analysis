@@ -15,6 +15,7 @@ from api.service import MAX_UPLOAD_SIZE, ServiceError, build_export, cancel_task
 
 class CreateScrapeTaskRequest(BaseModel):
     noteUrl: str = Field(min_length=1, max_length=2048)
+    productInfo: str = Field(default="", max_length=2000)
     maxComments: int = Field(default=MAX_NOTE_COMMENTS, ge=1, le=MAX_NOTE_COMMENTS, strict=True)
 
 
@@ -57,7 +58,7 @@ def create_app(database_url=None, storage_root=None):
 
     @app.post('/api/v1/tasks/scrape', status_code=201)
     def create_scrape(payload: CreateScrapeTaskRequest, session=Depends(get_session)):
-        return task_to_dict(create_scrape_task(session, payload.noteUrl, payload.maxComments))
+        return task_to_dict(create_scrape_task(session, payload.noteUrl, payload.maxComments, payload.productInfo))
 
     @app.get('/api/v1/tasks')
     def tasks(

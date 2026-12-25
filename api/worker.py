@@ -8,11 +8,15 @@ from sqlalchemy import delete, select, update
 
 from sample_limits import MAX_NOTE_COMMENTS
 from api.database import create_database_engine, create_session_factory, default_database_url
-from api.models import AnalysisResult, Artifact, Comment, Task, TaskEvent
+from api.models import NoteContext, AnalysisResult, Artifact, Comment, Task, TaskEvent
 from api.service import SENTIMENT_TO_API, generate_report, utc_now
 from safety import safe_csv_cell
 from sentiment_analyzer import SentimentAnalyzer
 from xhs_scraper import XHSCommentScraper
+
+
+NO_COMMENTS = '页面显示暂无评论，本次未生成分析'
+UNREADABLE = '未读取到有效评论，请检查页面加载情况后重试'
 
 
 class DatabaseWorker:
@@ -90,9 +94,19 @@ class DatabaseWorker:
                 session.refresh(task)
                 if task.status == 'cancelled':
                     return
+                snapshot = getattr(scraper, 'note_snapshot', None)
+                if isinstance(snapshot, dict):
+                    context = session.get(NoteContext, task.id)
+                    if context is None:
+                        context = NoteContext(task_id=task.id)
+                        session.add(context)
+                    context.snapshot = snapshot
+                    if snapshot.get('title'):
+                        task.source_name = snapshot['title']
+                    session.commit()
                 comments = list(comments or [])[:limit]
                 if not comments:
-                    raise ValueError('未采集到有效评论')
+                    raise ValueError(NO_COMMENTS if getattr(scraper, 'empty_confirmed', False) is True else UNREADABLE)
                 self._set_stage(session, task, 'analyzing', 65, f'已采集 {len(comments)} 条评论，开始分析')
                 dataframe = pd.DataFrame(comments)
                 analyzer = SentimentAnalyzer(dataframe=dataframe)
@@ -110,7 +124,7 @@ class DatabaseWorker:
                 if task is not None and task.status != 'cancelled':
                     now = utc_now()
                     task.status = 'failed'
-                    task.error_code = 'WORKER_FAILED'
+                    task.error_code = 'NO_COMMENTS' if str(exc) == NO_COMMENTS else 'WORKER_FAILED'
                     task.error_message = self._public_error_message(exc)
                     task.updated_at = now
                     session.add(TaskEvent(task_id=task.id, stage='failed', message=task.error_message, progress=task.progress, created_at=now))
@@ -125,7 +139,7 @@ class DatabaseWorker:
     def _public_error_message(self, exc):
         if isinstance(exc, ValueError):
             message = str(exc).strip()
-            if message in {'未采集到有效评论', '评论分析失败'} or message.startswith('CSV '):
+            if message in {UNREADABLE, NO_COMMENTS, '评论分析失败'} or message.startswith('CSV '):
                 return message[:200]
         return '采集任务执行失败，请检查链接、登录状态或稍后重试'
 
