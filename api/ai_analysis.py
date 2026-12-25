@@ -55,25 +55,50 @@ class Summary(Output):
     evidence: list[int] = Field(min_length=1)
 
 
-def generate(key, prompt, data):
+def _request(key, payload, timeout):
     try:
         response = requests.post(
             'https://open.bigmodel.cn/api/paas/v4/chat/completions',
             headers={'Authorization': 'Bearer ' + key},
-            json={'model': MODEL, 'thinking': {'type': 'disabled'},
-                  'response_format': {'type': 'json_object'},
-                  'messages': [{'role': 'system', 'content': prompt},
-                               {'role': 'user', 'content': json.dumps(data, ensure_ascii=False)}]},
-            timeout=(5, 80), allow_redirects=False)
-        if response.status_code != 200:
-            message = {401: '请检查服务端密钥', 429: '调用受限，请稍后继续'}
-            raise ServiceError(502, 'AI_HTTP', message.get(response.status_code, '模型请求失败，请检查服务及额度'))
-        choice = response.json()['choices'][0]
-        if choice.get('finish_reason') != 'stop':
-            raise ValueError()
-        return json.loads(choice['message']['content'])
+            json={'model': MODEL, 'thinking': {'type': 'disabled'}, **payload},
+            timeout=(5, timeout), allow_redirects=False)
     except (requests.RequestException, UnicodeError):
-        raise ServiceError(502, 'AI_CONNECTION', '模型连接失败，请检查配置或稍后继续') from None
+        raise ServiceError(502, 'AI_CONNECTION', '模型连接失败，请检查网络后重试') from None
+    if response.status_code != 200:
+        try:
+            code = str(response.json()['error']['code'])
+        except (ValueError, KeyError, TypeError):
+            code = ''
+        message = {401: '鉴权失败，请核对控制台中启用的完整 API Key',
+                   403: '访问被拒绝，请检查模型权限',
+                   429: '调用受限，请稍后重试'}.get(response.status_code, '调用失败，请检查服务及额度')
+        if response.status_code == 401:
+            message = {'1001': '服务未收到鉴权信息，请检查请求配置',
+                       '1003': '认证令牌已过期，请更新凭据',
+                       '1005': '请先在智谱平台完成二次认证'}.get(code, message)
+        detail = ' / ' + code if code.isascii() and code.isdigit() and len(code) == 4 else ''
+        raise ServiceError(502, 'AI_HTTP', f'智谱 HTTP {response.status_code}{detail} · {message}')
+    try:
+        return response.json()['choices'][0]
+    except (ValueError, KeyError, IndexError, TypeError):
+        raise ServiceError(502, 'AI_FORMAT', '智谱响应异常，请稍后重试') from None
+
+
+def check_connection(key):
+    choice = _request(key, {'messages': [{'role': 'user', 'content': '只回复 OK'}],
+                            'max_tokens': 16}, 20)
+    if not isinstance(choice, dict) or not isinstance(choice.get('message'), dict) or not choice['message'].get('content'):
+        raise ServiceError(502, 'AI_FORMAT', '未收到有效的模型回复，请稍后重试')
+
+
+def generate(key, prompt, data):
+    choice = _request(key, {
+        'response_format': {'type': 'json_object'},
+        'messages': [{'role': 'system', 'content': prompt},
+                     {'role': 'user', 'content': json.dumps(data, ensure_ascii=False)}]}, 80)
+    if choice.get('finish_reason') != 'stop':
+        raise ValueError()
+    return json.loads(choice['message']['content'])
 
 
 def inputs(context, comments):

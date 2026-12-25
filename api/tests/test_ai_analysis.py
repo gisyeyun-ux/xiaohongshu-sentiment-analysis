@@ -91,3 +91,19 @@ def test_retry(client, monkeypatch):
     assert advance(client, last).status_code == 502
     assert client.get(URL).json() == last
     assert advance(client, last).json()['summary']['evidence'] == [12]
+
+
+def test_connection_check(monkeypatch):
+    from unittest.mock import Mock
+
+    response = Mock(status_code=401)
+    response.json.return_value = {'error': {'code': '1005', 'message': 'private'}}
+    post = Mock(return_value=response)
+    monkeypatch.setattr(ai.requests, 'post', post)
+    with pytest.raises(ai.ServiceError) as error:
+        ai.check_connection('test-only')
+    assert '401 / 1005' in error.value.message and 'private' not in error.value.message
+    assert post.call_args.kwargs['json']['messages'] == [{'role': 'user', 'content': '只回复 OK'}]
+    response.status_code = 200
+    response.json.return_value = {'choices': [{'message': {'content': 'OK'}}]}
+    ai.check_connection('test-only')
