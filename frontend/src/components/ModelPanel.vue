@@ -14,7 +14,52 @@ interface Result {
 }
 const props = defineProps<{ taskId: string }>()
 const path = '/tasks/' + props.taskId + '/ai'
-const result = ref<Result>()
+const online = ref<Result>()
+const offline = ref<Result>()
+const result = computed(() => offline.value || online.value)
+const importError = ref('')
+type CommentItem = { id: number; content: string; likeCount: number; sentiment: string }
+async function getComments(total: number) {
+  const response = await apiClient.get<{ items: CommentItem[] }>('/tasks/' + props.taskId + '/comments?pageSize=50')
+  const items = response.data.items.sort((a, b) => a.id - b.id)
+  if (items.length !== total) throw new Error('评论数量已变化，请刷新页面。')
+  return items
+}
+async function readReview(event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  const state = online.value
+  if (!file || !state || busy.value) return
+  busy.value = true
+  importError.value = ''
+  try {
+    if (file.size > 1000000) throw new Error('复核文件超过 1 MB。')
+    const review = JSON.parse(await file.text())
+    if (review?.fingerprint !== state.fingerprint) throw new Error('文件与当前任务不匹配。')
+    const { rows, summary } = review
+    if (!Array.isArray(rows) || rows.length !== state.total ||
+        ![summary?.overview, summary?.priority].every(x => typeof x === 'string' && x.trim()) ||
+        !Array.isArray(summary.evidence) || !summary.evidence.length ||
+        !summary.evidence.every((id: number) => Number.isInteger(id) && id >= 1 && id <= state.total)) {
+      throw new Error('评论数量或汇总依据不完整。')
+    }
+    const comments = await getComments(state.total)
+    const checked = comments.map((comment, index) => {
+      const r = rows[index]
+      if (r?.id !== index + 1 || !['正面','负面','中性','无关'].includes(r.label) ||
+          !(r.label === '负面' ? ['高','中','低'].includes(r.risk) : r.risk === '无') ||
+          ![r.topic,r.reason,r.action].every(x => typeof x === 'string' && x.trim()) ||
+          typeof r.reply !== 'string') throw new Error('请检查第 ' + (index + 1) + ' 条的编号、标签和建议。')
+      return { ...r, content: comment.content, likes: comment.likeCount, rule: comment.sentiment }
+    })
+    offline.value = { ...state, model: '本地复核文件', rows: checked, summary }
+  } catch (e) {
+    importError.value = e instanceof SyntaxError ? '请选择有效 JSON 文件。' : e instanceof Error ? e.message : '读取失败'
+  } finally {
+    busy.value = false
+  }
+}
 const busy = ref(false)
 const error = ref('')
 const waitSeconds = ref(0)
@@ -37,11 +82,11 @@ async function load(run = false) {
   busy.value = true
   error.value = ''
   try {
-    result.value = (await apiClient.get<Result>(path)).data
+    online.value = (await apiClient.get<Result>(path)).data
     while (run && active && result.value?.configured && !result.value.summary) {
       const { step, fingerprint } = result.value
       try {
-        result.value = (await apiClient.post<Result>(path + '/next', { step, fingerprint }, { timeout: 105000 })).data
+        online.value = (await apiClient.post<Result>(path + '/next', { step, fingerprint }, { timeout: 105000 })).data
         retry.value = 0
       } catch (err) {
         const delay = delays[retry.value]
@@ -56,7 +101,7 @@ async function load(run = false) {
         }
         if (!active) return
         const latest: Result = (await apiClient.get<Result>(path)).data
-        result.value = latest
+        online.value = latest
         if (latest.fingerprint !== fingerprint) throw new Error('任务内容已变化，请确认后重新启动。')
         if (latest.step !== step) retry.value = 0
       }
@@ -77,7 +122,13 @@ onMounted(() => load())
       <h2>AI 评论研判</h2>
       <span v-if="result">{{ result.model }} · 已分析 {{ result.rows.length }} / {{ result.total }} 条</span>
     </header>
-    <p v-if="error" role="alert">{{ error }}</p>
+    <div v-if="online" class="source">
+      <button v-if="offline" class="secondary-button" :disabled="busy" @click="offline = undefined; importError = ''">返回智谱进度（{{ online.rows.length }}/{{ online.total }}）</button>
+      <label v-else>导入本地复核结果 <input type="file" accept=".json" :disabled="busy" @change="readReview" /></label>
+      <small>{{ offline ? '仅本页预览，刷新后恢复智谱进度。' : '可选择与本任务匹配的 JSON 文件，不上传文件，不覆盖智谱结果。' }}</small>
+    </div>
+    <p v-if="importError" role="alert">{{ importError }}</p>
+    <p v-if="error && !offline" role="alert">{{ error }}</p>
     <template v-if="result">
       <template v-if="!result.summary">
         <p>仅分析已获授权的内容。启动后将笔记标题、正文、话题、产品信息和评论发送给智谱。已过滤部分个人信息，仍请先检查原文。</p>
@@ -105,7 +156,7 @@ onMounted(() => load())
       </template>
       <details v-for="r in result.rows" :key="r.id">
         <summary><b :class="{ negative: r.label === '负面' }">#{{ r.id }} {{ r.label }} {{ r.risk === '无' ? '' : r.risk + '风险' }}</b>　{{ r.topic }} · {{ r.likes }} 赞　{{ r.content }}</summary>
-        <p>词表判为{{ rules[r.rule] || r.rule }} · 模型依据　{{ r.reason }}</p>
+        <p>词表判为{{ rules[r.rule] || r.rule }} · 判断依据　{{ r.reason }}</p>
         <p>建议　{{ r.action }}</p>
         <p v-if="r.reply">回复草稿　{{ r.reply }}</p>
       </details>
@@ -115,6 +166,7 @@ onMounted(() => load())
 
 <style scoped>
 .model{background:white;border:1px solid #dde4ec;border-radius:18px;padding:24px;line-height:1.65;overflow-wrap:anywhere}
+.source{margin:12px 0;font-size:14px}
 header,.numbers{display:flex;flex-wrap:wrap;align-items:center;gap:14px}
 header{justify-content:space-between}
 h2{margin:0;font-size:20px}
