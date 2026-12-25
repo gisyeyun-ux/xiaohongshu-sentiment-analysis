@@ -41,9 +41,9 @@ const go = (path: string) => {
         </button>
       </nav>
       <div class="sidebar-insight">
-        <span class="eyebrow">今日洞察</span>
-        <strong>负面声量下降 6.8%</strong>
-        <p>“轻薄、不搓泥”成为本周增长最快的正向标签。</p>
+        <span class="eyebrow">采集范围</span>
+        <strong>仅统计已采集评论</strong>
+        <p>未批量展开折叠回复。情感标签由词表生成，请结合原文复核。</p>
       </div>
       <div class="profile"><div class="avatar">研</div><div><strong>研究工作区</strong><span>本地数据环境</span></div><span class="online-dot" /></div>
     </aside>

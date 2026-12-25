@@ -24,8 +24,8 @@ def main():
         print("错误：链接不能为空")
         return
 
-    max_comments_input = input("最大爬取评论数（默认100，直接回车使用默认值）: ").strip()
-    max_comments = int(max_comments_input) if max_comments_input.isdigit() else 100
+    max_comments_input = input("最大爬取评论数（默认50，直接回车使用默认值）: ").strip()
+    max_comments = int(max_comments_input) if max_comments_input.isdigit() else 50
 
     print(f"\n开始爬取，目标：{max_comments} 条评论")
     print("=" * 60)

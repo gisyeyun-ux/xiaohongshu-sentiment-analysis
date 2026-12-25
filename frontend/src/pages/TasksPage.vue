@@ -13,7 +13,7 @@ const store = useTaskStore()
 const route = useRoute()
 const mode = ref<'scrape' | 'import'>(route.query.mode === 'import' ? 'import' : 'scrape')
 const noteUrl = ref('')
-const maxComments = ref(500)
+const maxComments = ref(50)
 const file = ref<File>()
 const keyword = ref('')
 const status = ref('all')
@@ -27,6 +27,7 @@ const filteredTasks = computed(() => store.tasks.filter((task) => {
 
 const submit = async () => {
   if (mode.value === 'scrape' && !/^https?:\/\/(?:[^/]+\.)?xiaohongshu\.com\/(explore|discovery\/item)\//i.test(noteUrl.value)) return ElMessage.warning('请输入有效的小红书笔记链接')
+  if (mode.value === 'scrape' && (!Number.isInteger(maxComments.value) || maxComments.value < 1 || maxComments.value > 50)) return ElMessage.warning('请输入 1 到 50 之间的整数')
   if (mode.value === 'import' && !file.value) return ElMessage.warning('请选择 CSV 文件')
   if (file.value && file.value.size > 10 * 1024 * 1024) return ElMessage.warning('CSV 文件不能超过 10 MB')
   submitting.value = true
@@ -55,7 +56,7 @@ const chooseFile = (event: Event) => {
     <PageHeader eyebrow="TASK OPERATIONS" title="任务中心" description="创建采集或导入任务，并持续跟踪处理进度。" />
     <section class="create-task-panel">
       <div class="mode-tabs"><button :class="{ active: mode === 'scrape' }" @click="mode = 'scrape'"><Link2 :size="17" />链接采集</button><button :class="{ active: mode === 'import' }" @click="mode = 'import'"><FileUp :size="17" />CSV 导入</button></div>
-      <div v-if="mode === 'scrape'" class="task-form-grid"><label class="field wide"><span>小红书笔记链接</span><input v-model="noteUrl" placeholder="https://www.xiaohongshu.com/explore/..." /></label><label class="field"><span>最大评论数</span><input v-model.number="maxComments" type="number" min="1" max="5000" /></label><button class="primary-button form-submit" :disabled="submitting" @click="submit"><Plus :size="17" />{{ submitting ? '创建中' : '创建任务' }}</button></div>
+      <div v-if="mode === 'scrape'" class="task-form-grid"><label class="field wide"><span>小红书笔记链接</span><input v-model="noteUrl" placeholder="https://www.xiaohongshu.com/explore/..." /></label><label class="field"><span>评论上限（1～50）</span><input v-model.number="maxComments" type="number" min="1" max="50" /></label><button class="primary-button form-submit" :disabled="submitting" @click="submit"><Plus :size="17" />{{ submitting ? '创建中' : '创建任务' }}</button></div>
       <div v-else class="upload-row"><label class="upload-zone"><input type="file" accept=".csv,text/csv" @change="chooseFile" /><FileUp :size="22" /><span>{{ file?.name || '点击选择 UTF-8 CSV 文件' }}</span><small>不能超过 10 MB，需包含用户名、评论内容、发布时间和点赞数字段</small></label><button class="primary-button" :disabled="submitting" @click="submit"><Plus :size="17" />{{ submitting ? '上传中' : '导入并分析' }}</button></div>
     </section>
     <div v-if="store.error" class="error-card">{{ store.error }}</div>

@@ -42,10 +42,10 @@ onMounted(async () => {
       <a class="secondary-button" :href="taskApi.exportCsvUrl(taskId)"><Download :size="16" />导出 CSV</a><button class="primary-button" @click="router.push(`/tasks/${taskId}/comments`)">查看评论 <ArrowRight :size="16" /></button>
     </PageHeader>
     <section class="metrics-grid analysis-metrics">
-      <MetricCard label="评论总数" :value="String(analysis.statistics.commentCount || 0)" meta="完整样本" :icon="MessageSquare" />
+      <MetricCard label="评论总数" :value="String(analysis.statistics.commentCount || 0)" meta="本次实采" :icon="MessageSquare" />
       <MetricCard label="独立用户" :value="String(analysis.statistics.userCount || 0)" meta="去重用户数" :icon="Users" />
       <MetricCard label="累计点赞" :value="Number(analysis.statistics.totalLikes || 0).toLocaleString()" meta="互动热度" tone="red" :icon="Heart" />
-      <MetricCard label="平均字数" :value="String(analysis.statistics.averageCommentLength || 0)" meta="每条评论" tone="gold" :icon="ThumbsUp" />
+      <MetricCard label="平均字数" :value="Number(analysis.statistics.averageCommentLength || 0).toFixed(1)" meta="每条评论" tone="gold" :icon="ThumbsUp" />
     </section>
     <section class="analysis-grid">
       <article class="panel"><div class="panel-header"><div><span class="eyebrow">SENTIMENT MIX</span><h3>情感分布</h3></div><span class="rule-tag">规则分析</span></div><EChart :option="sentimentOption" height="310px" /><div class="sentiment-summary"><div><span class="positive-dot" />正面 <strong>{{ (analysis.sentiment.positiveRatio * 100).toFixed(1) }}%</strong></div><div><span class="neutral-dot" />中性 <strong>{{ (analysis.sentiment.neutralRatio * 100).toFixed(1) }}%</strong></div><div><span class="negative-dot" />负面 <strong>{{ (analysis.sentiment.negativeRatio * 100).toFixed(1) }}%</strong></div></div></article>

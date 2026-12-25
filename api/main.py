@@ -8,13 +8,14 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel, Field
 
+from sample_limits import MAX_NOTE_COMMENTS
 from api.database import Base, create_database_engine, create_session_factory, default_database_url
 from api.service import MAX_UPLOAD_SIZE, ServiceError, build_export, cancel_task, create_scrape_task, generate_report, get_analysis, get_report_path, import_task, list_comments, list_tasks, retry_task, task_detail, task_to_dict
 
 
 class CreateScrapeTaskRequest(BaseModel):
     noteUrl: str = Field(min_length=1, max_length=2048)
-    maxComments: int = Field(ge=1, le=1000)
+    maxComments: int = Field(default=MAX_NOTE_COMMENTS, ge=1, le=MAX_NOTE_COMMENTS, strict=True)
 
 
 def create_app(database_url=None, storage_root=None):

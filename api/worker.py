@@ -6,6 +6,7 @@ from pathlib import Path
 import pandas as pd
 from sqlalchemy import delete, select, update
 
+from sample_limits import MAX_NOTE_COMMENTS
 from api.database import create_database_engine, create_session_factory, default_database_url
 from api.models import AnalysisResult, Artifact, Comment, Task, TaskEvent
 from api.service import SENTIMENT_TO_API, generate_report, utc_now
@@ -84,11 +85,12 @@ class DatabaseWorker:
                     return
                 scraper = self.scraper_factory()
                 self._set_stage(session, task, 'scraping', 15, '开始采集小红书评论')
-                comments = scraper.scrape_comments(task.source_url, max_comments=task.requested_comment_count or 100)
+                limit = min(task.requested_comment_count or MAX_NOTE_COMMENTS, MAX_NOTE_COMMENTS)
+                comments = scraper.scrape_comments(task.source_url, max_comments=limit)
                 session.refresh(task)
                 if task.status == 'cancelled':
                     return
-                comments = list(comments or [])[:task.requested_comment_count or 100]
+                comments = list(comments or [])[:limit]
                 if not comments:
                     raise ValueError('未采集到有效评论')
                 self._set_stage(session, task, 'analyzing', 65, f'已采集 {len(comments)} 条评论，开始分析')

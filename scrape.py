@@ -3,7 +3,7 @@
 """
 小红书评论爬虫 - 命令行版本
 使用方法: python scrape.py <笔记链接> [最大评论数]
-示例: python scrape.py https://www.xiaohongshu.com/explore/xxxxx 200
+示例: python scrape.py https://www.xiaohongshu.com/explore/xxxxx 50
 """
 
 import sys
@@ -14,11 +14,11 @@ def main():
     # 检查命令行参数
     if len(sys.argv) < 2:
         print("使用方法: python scrape.py <笔记链接> [最大评论数]")
-        print("示例: python scrape.py https://www.xiaohongshu.com/explore/xxxxx 200")
+        print("示例: python scrape.py https://www.xiaohongshu.com/explore/xxxxx 50")
         sys.exit(1)
 
     note_url = sys.argv[1]
-    max_comments = int(sys.argv[2]) if len(sys.argv) > 2 else 100
+    max_comments = int(sys.argv[2]) if len(sys.argv) > 2 else 50
 
     print("=" * 60)
     print("小红书评论爬虫工具")

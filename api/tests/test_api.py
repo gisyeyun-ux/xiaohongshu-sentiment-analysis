@@ -90,6 +90,38 @@ class ApiTestCase(unittest.TestCase):
         self.assertEqual(response.status_code, 404)
         self.assertEqual(response.json(), {'code': 'TASK_NOT_FOUND', 'message': '任务不存在'})
 
+    def test_note_sample_limits(self):
+        payload = {'noteUrl': 'https://www.xiaohongshu.com/explore/sample'}
+        for n in [0, 51, 2.5, True]:
+            with self.subTest(n=n):
+                response = self.client.post('/api/v1/tasks/scrape', json=dict(payload, maxComments=n))
+                self.assertEqual(response.status_code, 422)
+        result = self.client.post('/api/v1/tasks/scrape', json=payload)
+        self.assertEqual(result.status_code, 201)
+        detail = self.client.get('/api/v1/tasks/' + result.json()['id'])
+        self.assertEqual(detail.json()['requestedCommentCount'], 50)
+
+    def test_explicit_note_boundaries(self):
+        for n in (1, 50):
+            with self.subTest(n=n), patch('api.service.SCRAPE_TASK_THROTTLE_SECONDS', 0):
+                payload = {'noteUrl': 'https://www.xiaohongshu.com/explore/sample', 'maxComments': n}
+                self.assertEqual(self.client.post('/api/v1/tasks/scrape', json=payload).status_code, 201)
+
+    def test_sample_skips_empty_rows_and_preserves_order(self):
+        scraper = XHSCommentScraper()
+        scraper.driver = Mock()
+        rows = [Mock(text=text) for text in ['', 'first', 'second', 'third']]
+        scraper.driver.find_elements.return_value = rows
+        with patch.object(scraper, '_safe_extract', return_value=''):
+            scraper._parse_comments(2)
+        self.assertEqual([r['评论内容'] for r in scraper.comments], ['first', 'second'])
+
+    def test_csv_import_exceeds_note_sample_size(self):
+        content = ('用户名,评论内容,发布时间,点赞数\n' + '匿名,测试,昨天,1\n' * 51).encode('utf-8')
+        result = self.client.post('/api/v1/tasks/import', files={'file': ('sample.csv', content, 'text/csv')})
+        self.assertEqual(result.status_code, 201)
+        self.assertEqual(result.json()['commentCount'], 51)
+
     def test_scrape_cancel_retry_and_browser_status(self):
         invalid = self.client.post('/api/v1/tasks/scrape', json={'noteUrl': 'https://example.com/explore/1', 'maxComments': 10})
         self.assertEqual(invalid.status_code, 400)
@@ -297,7 +329,7 @@ class SafetyTestCase(unittest.TestCase):
         self.assertEqual(len(lines), scraper.MAX_COMMENTS + 1)
         self.assertIn("'=危险", lines[1])
 
-    def test_scraper_clicks_dynamic_reply_buttons_inside_container(self):
+    def test_scraper_only_expands_replies_when_explicitly_invoked(self):
         scraper = XHSCommentScraper()
         driver = Mock()
         container = Mock()
@@ -315,6 +347,10 @@ class SafetyTestCase(unittest.TestCase):
         scraper.driver = driver
         with patch('xhs_scraper.time.sleep'), patch.object(scraper, '_parse_comments'):
             scraper.scrape_comments('https://www.xiaohongshu.com/explore/abc', max_comments=1, wait_for_login=0)
+        container.find_elements.assert_not_called()
+        self.assertFalse(any('.click(' in call.args[0] for call in driver.execute_script.call_args_list))
+        with patch('xhs_scraper.time.sleep'):
+            scraper._expand_replies(container, {})
         container.find_elements.assert_called()
         xpath = container.find_elements.call_args_list[0].args[1]
         self.assertIn("contains(@class, 'show-more')", xpath)

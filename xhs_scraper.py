@@ -19,11 +19,12 @@ from selenium.webdriver.chrome.service import Service
 from selenium.webdriver.support.ui import WebDriverWait
 from webdriver_manager.chrome import ChromeDriverManager
 
+from sample_limits import MAX_NOTE_COMMENTS
 from safety import safe_csv_cell, validate_xhs_note_url, validate_xhs_page_url
 
 
 class XHSCommentScraper:
-    MAX_COMMENTS = 1000
+    MAX_COMMENTS = MAX_NOTE_COMMENTS
     MAX_SCROLL_ATTEMPTS = 100
     MAX_RUNTIME_SECONDS = 900
 
@@ -50,12 +51,12 @@ class XHSCommentScraper:
             chrome_options.add_argument(f'--user-data-dir={self.profile_dir}')
             chrome_options.add_argument('--profile-directory=Default')
 
-        service = Service(ChromeDriverManager().install())
+        service = Service(os.getenv("XHS_CHROMEDRIVER") or ChromeDriverManager().install())
         self.driver = webdriver.Chrome(service=service, options=chrome_options)
         self.driver.set_page_load_timeout(60)
         self.driver.set_script_timeout(30)
 
-    def scrape_comments(self, note_url, max_comments=100, scroll_pause=2, wait_for_login=30):
+    def scrape_comments(self, note_url, max_comments=MAX_NOTE_COMMENTS, scroll_pause=2, wait_for_login=300):
         """
         爬取评论
         :param note_url: 小红书笔记URL
@@ -63,6 +64,7 @@ class XHSCommentScraper:
         :param scroll_pause: 滚动间隔时间（秒）
         :param wait_for_login: 等待登录的时间（秒）
         """
+        self.comments = []
         note_url = validate_xhs_note_url(note_url)
         max_comments = max(1, min(int(max_comments), self.MAX_COMMENTS))
         scroll_pause = max(0.5, min(float(scroll_pause), 10.0))
@@ -71,7 +73,7 @@ class XHSCommentScraper:
         if not self.driver:
             self.setup_driver()
 
-        print(f"正在访问: {note_url}")
+        print(f"正在访问: {note_url.split('?')[0]}")
         self.driver.get(note_url)
         WebDriverWait(self.driver, 30).until(
             lambda driver: driver.execute_script('return document.readyState') in {'interactive', 'complete'}
@@ -100,7 +102,6 @@ class XHSCommentScraper:
         scroll_attempts = 0
         max_scroll_attempts = min(self.MAX_SCROLL_ATTEMPTS, max(15, (max_comments + 19) // 20 * 6))
         no_change_count = 0
-        processed_reply_keys = {}
 
         while scroll_attempts < max_scroll_attempts:
             validate_xhs_page_url(self.driver.current_url)
@@ -111,33 +112,31 @@ class XHSCommentScraper:
                 comment_elements = self.driver.find_elements(By.CSS_SELECTOR, '[class*="comment-item"]')
                 current_count = len(comment_elements)
             except Exception:
+                comment_elements = []
                 current_count = 0
 
             print(f"第 {scroll_attempts + 1} 次滚动，当前评论数: {current_count}")
 
             scroll_target = self._find_scroll_target(comment_container) if comment_container else None
+            if current_count >= max_comments:
+                break
             self._scroll_to_bottom(scroll_target, comment_elements)
 
             time.sleep(scroll_pause)
 
-            expanded_count = self._expand_replies(comment_container, processed_reply_keys)
-            if expanded_count:
-                print(f"点击了 {expanded_count} 个评论展开按钮")
-                time.sleep(min(3, max(1, scroll_pause)))
-
+            # Only sample comments already displayed; do not click folded replies.
             try:
                 new_elements = self.driver.find_elements(By.CSS_SELECTOR, '[class*="comment-item"]')
                 new_count = len(new_elements)
-                pending_reply_count = len(self._find_reply_buttons(comment_container, processed_reply_keys))
 
-                if new_count == current_count and not expanded_count and not pending_reply_count:
+                if new_count == current_count:
                     no_change_count += 1
                     if no_change_count >= 6:
                         print("连续多次滚动后评论数量不再增加，页面可能已无更多可见评论")
                         break
                 else:
                     no_change_count = 0
-                if new_count >= max_comments and not pending_reply_count:
+                if new_count >= max_comments:
                     print(f"已达到目标评论数: {new_count}")
                     break
             except Exception:
@@ -312,13 +311,15 @@ class XHSCommentScraper:
                 return
 
             limit = min(max_comments or self.MAX_COMMENTS, self.MAX_COMMENTS)
-            for idx, element in enumerate(comment_elements[:limit], 1):
+            for element in comment_elements:
+                if len(self.comments) >= limit:
+                    break
                 try:
                     # 尝试多种方式提取文本
                     text = element.text.strip()
 
                     comment_data = {
-                        '序号': idx,
+                        '序号': len(self.comments) + 1,
                         '用户名': self._safe_extract(element, '[class*="user"], [class*="name"], [class*="nickname"]'),
                         '评论内容': self._safe_extract(element, '[class*="content"], [class*="text"], [class*="desc"]') or text,
                         '发布时间': self._safe_extract(element, '[class*="time"], [class*="date"], [class*="Time"]'),
@@ -331,7 +332,7 @@ class XHSCommentScraper:
                         self.comments.append(comment_data)
 
                 except Exception as e:
-                    print(f"解析第 {idx} 条评论时出错: {e}")
+                    print(f"解析评论时出错: {e}")
                     continue
 
             print(f"成功解析 {len(self.comments)} 条评论")
@@ -379,8 +380,8 @@ def main():
 
     # 获取用户输入
     note_url = input("\n请输入小红书笔记链接: ").strip()
-    max_comments = input("最大爬取评论数 (默认100): ").strip()
-    max_comments = int(max_comments) if max_comments else 100
+    max_comments = input("最大爬取评论数 (默认50): ").strip()
+    max_comments = int(max_comments) if max_comments else MAX_NOTE_COMMENTS
 
     # 创建爬虫实例
     scraper = XHSCommentScraper(headless=False)

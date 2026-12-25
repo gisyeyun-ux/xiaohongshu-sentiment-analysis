@@ -9,6 +9,7 @@ from uuid import uuid4
 import pandas as pd
 from sqlalchemy import func, or_, select
 
+from sample_limits import MAX_NOTE_COMMENTS
 from api.models import AnalysisResult, Artifact, Comment, Task, TaskEvent
 from report_generator import ReportGenerator
 from safety import safe_csv_cell, validate_xhs_note_url
@@ -185,8 +186,8 @@ def create_scrape_task(session, note_url, max_comments):
         max_comments = int(max_comments)
     except (TypeError, ValueError) as exc:
         raise ServiceError(400, 'INVALID_COMMENT_LIMIT', '评论数量上限无效') from exc
-    if not 1 <= max_comments <= 1000:
-        raise ServiceError(400, 'INVALID_COMMENT_LIMIT', '评论数量必须在 1 到 1000 之间')
+    if not 1 <= max_comments <= MAX_NOTE_COMMENTS:
+        raise ServiceError(400, 'INVALID_COMMENT_LIMIT', f'评论数量必须在 1 到 {MAX_NOTE_COMMENTS} 之间')
     active_count = session.scalar(select(func.count()).select_from(Task).where(Task.source_type == 'scrape', Task.status.in_(RUNNING_STATUSES)))
     if active_count >= MAX_ACTIVE_SCRAPE_TASKS:
         raise ServiceError(429, 'TOO_MANY_ACTIVE_TASKS', '活动采集任务过多，请稍后重试')
