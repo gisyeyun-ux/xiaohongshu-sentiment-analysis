@@ -35,6 +35,14 @@ class NoteContext(Base):
     snapshot: Mapped[dict | None] = mapped_column(JSON)
 
 
+class ModelAnalysis(Base):
+    __tablename__ = 'model_analyses'
+    task_id: Mapped[str] = mapped_column(ForeignKey('tasks.id', ondelete='CASCADE'), primary_key=True)
+    fingerprint: Mapped[str] = mapped_column(String)
+    rows: Mapped[list] = mapped_column(JSON)
+    summary: Mapped[dict | None] = mapped_column(JSON)
+
+
 class Comment(Base):
     __tablename__ = 'comments'
     __table_args__ = (

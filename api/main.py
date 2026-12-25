@@ -1,4 +1,6 @@
 import atexit
+from threading import Lock
+from api import ai_analysis
 import os
 import shutil
 from pathlib import Path
@@ -29,6 +31,8 @@ def create_app(database_url=None, storage_root=None):
     session_factory = create_session_factory(engine)
     Base.metadata.create_all(engine)
     app.state.engine = engine
+    app.state.ai_key = os.getenv('ZHIPU_API_KEY', '').strip()
+    ai_lock = Lock()
     app.state.session_factory = session_factory
     app.state.storage_root = resolved_storage_root
 
@@ -46,6 +50,19 @@ def create_app(database_url=None, storage_root=None):
     @app.exception_handler(RequestValidationError)
     async def handle_validation_error(request, exc):
         return JSONResponse(status_code=422, content={'code': 'VALIDATION_ERROR', 'message': '请求参数无效', 'details': exc.errors()})
+
+    @app.get('/api/v1/tasks/{task_id}/ai')
+    def ai_status(task_id: str, session=Depends(get_session)):
+        return ai_analysis.analyze(session, task_id, app.state.ai_key)
+
+    @app.post('/api/v1/tasks/{task_id}/ai/next')
+    def ai_next(task_id: str, payload: ai_analysis.Step, session=Depends(get_session)):
+        if not ai_lock.acquire(blocking=False):
+            raise ServiceError(409, 'AI_BUSY', '模型正在运行，请稍后继续')
+        try:
+            return ai_analysis.analyze(session, task_id, app.state.ai_key, payload)
+        finally:
+            ai_lock.release()
 
     @app.post('/api/v1/tasks/import', status_code=201)
     async def upload_csv(file: UploadFile = File(...), session=Depends(get_session)):

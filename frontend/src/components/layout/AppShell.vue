@@ -43,7 +43,7 @@ const go = (path: string) => {
       <div class="sidebar-insight">
         <span class="eyebrow">采集范围</span>
         <strong>仅统计已采集评论</strong>
-        <p>未批量展开折叠回复。情感标签由词表生成，请结合原文复核。</p>
+        <p>未批量展开折叠回复。可在分析看板单独启动 AI 研判。</p>
       </div>
       <div class="profile"><div class="avatar">研</div><div><strong>研究工作区</strong><span>本地数据环境</span></div><span class="online-dot" /></div>
     </aside>

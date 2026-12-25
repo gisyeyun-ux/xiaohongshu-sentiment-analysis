@@ -3,6 +3,7 @@ import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { AlertCircle, ArrowRight, Download, Heart, MessageSquare, ThumbsUp, Users } from 'lucide-vue-next'
 import type { EChartsOption } from 'echarts'
+import ModelPanel from '@/components/ModelPanel.vue'
 import PageHeader from '@/components/PageHeader.vue'
 import MetricCard from '@/components/MetricCard.vue'
 import EChart from '@/components/EChart.vue'
@@ -38,9 +39,11 @@ onMounted(async () => {
 
 <template>
   <div v-if="analysis" class="page-stack">
-    <PageHeader eyebrow="RULE-BASED ANALYSIS" title="分析看板" description="以规则引擎识别情感倾向、关键词与互动信号，辅助快速研判评论舆情。">
+    <PageHeader eyebrow="COMMENT ANALYSIS" title="分析看板" description="可单独启动模型研判。CSV 和 PDF 仍使用原词表结果。">
       <a class="secondary-button" :href="taskApi.exportCsvUrl(taskId)"><Download :size="16" />导出 CSV</a><button class="primary-button" @click="router.push(`/tasks/${taskId}/comments`)">查看评论 <ArrowRight :size="16" /></button>
     </PageHeader>
+    <ModelPanel :key="taskId" :task-id="taskId" />
+    <h2>本地词表分析</h2>
     <section class="metrics-grid analysis-metrics">
       <MetricCard label="评论总数" :value="String(analysis.statistics.commentCount || 0)" meta="本次实采" :icon="MessageSquare" />
       <MetricCard label="独立用户" :value="String(analysis.statistics.userCount || 0)" meta="去重用户数" :icon="Users" />
