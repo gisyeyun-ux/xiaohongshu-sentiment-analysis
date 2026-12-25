@@ -45,6 +45,9 @@ export interface AnalysisResult {
   keywords: Array<{ word: string; weight: number }>
   hotComments: CommentItem[]
   activeUsers: Array<{ username: string; commentCount: number }>
+  wordCloud: Array<{ word: string; count: number }>
+  timeUnit: string
+  unknownTimeCount: number
   timeDistribution: Record<string, number>
 }
 

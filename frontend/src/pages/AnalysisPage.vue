@@ -6,6 +6,7 @@ import type { EChartsOption } from 'echarts'
 import ModelPanel from '@/components/ModelPanel.vue'
 import PageHeader from '@/components/PageHeader.vue'
 import MetricCard from '@/components/MetricCard.vue'
+import CommentCloud from '@/components/CommentCloud.vue'
 import EChart from '@/components/EChart.vue'
 import { taskApi } from '@/api/tasks'
 import type { AnalysisResult } from '@/types'
@@ -16,11 +17,18 @@ const analysis = ref<AnalysisResult | null>(null)
 const error = ref('')
 const taskId = String(route.params.id)
 
+const periods = computed(() => Object.entries(analysis.value?.timeDistribution || {}))
+const peak = computed(() => periods.value.reduce((best, item) => item[1] > best[1] ? item : best, ['', 0] as [string, number]))
 const timeOption = computed<EChartsOption>(() => ({
-  grid: { left: 36, right: 18, top: 24, bottom: 28 }, tooltip: { trigger: 'axis' },
-  xAxis: { type: 'category', data: Object.keys(analysis.value?.timeDistribution || {}), axisLine: { lineStyle: { color: '#d9d7cf' } }, axisTick: { show: false } },
-  yAxis: { type: 'value', splitLine: { lineStyle: { color: '#eceae4' } } },
-  series: [{ type: 'line', smooth: true, symbolSize: 7, data: Object.values(analysis.value?.timeDistribution || {}), lineStyle: { color: '#c84632', width: 3 }, itemStyle: { color: '#c84632' }, areaStyle: { color: 'rgba(200,70,50,.08)' } }],
+  grid: { left: 38, right: 28, top: 36, bottom: 35 },
+  tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' }, formatter: '{b} · {c} 条' },
+  xAxis: { type: 'category', data: periods.value.map(([label]) => label),
+    axisLabel: { color: '#62675e', hideOverlap: true, formatter: (v: string) => v.length === 10 ? v.slice(5) : v },
+    axisLine: { lineStyle: { color: '#d9d7cf' } }, axisTick: { show: false } },
+  yAxis: { type: 'value', minInterval: 1, splitNumber: 4, splitLine: { lineStyle: { color: '#e9e6dc', type: 'dashed' } } },
+  series: [{ type: 'bar', barMaxWidth: 42, itemStyle: { borderRadius: [5,5,0,0] },
+    data: periods.value.map(([, value]) => ({ value, itemStyle: { color: value === peak.value[1] ? '#c84632' : '#39877a' } })),
+    label: { show: periods.value.length <= 14, position: 'top', color: '#454a42', formatter: p => p.value ? String(p.value) : '' } }],
 }))
 
 onMounted(async () => {
@@ -43,9 +51,30 @@ onMounted(async () => {
       <MetricCard label="平均字数" :value="Number(analysis.statistics.averageCommentLength || 0).toFixed(1)" meta="每条评论" tone="gold" :icon="ThumbsUp" />
     </section>
     <section class="analysis-grid">
-      <article class="panel keyword-panel"><div class="panel-header"><div><span class="eyebrow">KEYWORD SIGNAL</span><h3>高频关键词</h3></div></div><div class="keyword-list"><div v-for="(keyword, index) in analysis.keywords" :key="keyword.word"><span class="keyword-rank">0{{ index + 1 }}</span><strong>{{ keyword.word }}</strong><div><i :style="{ width: `${keyword.weight}%` }" /></div><em>{{ keyword.weight }}</em></div></div></article>
-      <article class="panel"><div class="panel-header"><div><span class="eyebrow">VOLUME TREND</span><h3>评论时间分布</h3></div></div><EChart :option="timeOption" height="300px" /></article>
+      <article class="panel">
+        <div class="panel-header"><div><span class="eyebrow">KEYWORDS</span><h3>评论词云</h3></div><small>字号越大，提及的评论越多</small></div>
+        <CommentCloud :terms="analysis.wordCloud || []" />
+      </article>
+      <article class="panel">
+        <div class="panel-header"><div><span class="eyebrow">COMMENT VOLUME</span><h3>评论时间分布</h3></div>
+          <small v-if="periods.length">按{{ analysis.timeUnit }}统计{{ analysis.timeUnit === '周' ? ' · 周一起算' : '' }}</small>
+        </div>
+        <template v-if="periods.length">
+          <EChart :option="timeOption" height="252px" />
+          <p class="peak">峰值 · {{ peak[0] }}{{ analysis.timeUnit === '周' ? ' 当周' : '' }} · <b>{{ peak[1] }} 条</b>
+            <span v-if="analysis.unknownTimeCount"> · 时间未知 {{ analysis.unknownTimeCount }} 条</span>
+          </p>
+        </template>
+        <p v-else class="peak">样本中没有可识别的评论日期</p>
+      </article>
     </section>
   </div>
   <div v-else class="error-card"><AlertCircle :size="21" /><div><strong>无法加载分析结果</strong><p>{{ error || '正在加载分析结果' }}</p></div></div>
 </template>
+
+<style scoped>
+.analysis-grid > article { min-width:0 }
+small, .peak { color:#64695f; font-size:13px }
+.peak { text-align:center; padding:8px 0 16px }
+.peak b { color:#ba402d }
+</style>
