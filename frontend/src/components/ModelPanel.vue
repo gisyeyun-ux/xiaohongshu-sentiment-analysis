@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { apiClient } from '@/api/client'
 
 interface Result {
+  mode?: 'single'
   configured: boolean
   model: string
   step: number
@@ -84,14 +85,15 @@ async function load(run = false) {
   try {
     online.value = (await apiClient.get<Result>(path)).data
     while (run && active && result.value?.configured && !result.value.summary) {
+      if (result.value.mode !== 'single') throw new Error('请重启本地服务以启用整篇分析。')
       const { step, fingerprint } = result.value
       try {
-        online.value = (await apiClient.post<Result>(path + '/next', { step, fingerprint }, { timeout: 105000 })).data
-        retry.value = 0
+        online.value = (await apiClient.post<Result>(path + '/next', { step, fingerprint }, { timeout: 325000 })).data
+        return
       } catch (err) {
         const delay = delays[retry.value]
         if (!(err instanceof Error) || !err.message.includes('HTTP 429 / 1305')) throw err
-        if (!delay) throw new Error('模型仍繁忙，已暂停。已完成的批次已保存，稍后可继续。')
+        if (!delay) throw new Error('模型仍繁忙，已暂停。原结果已保留，稍后可重试整篇。')
         retry.value++
         waitSeconds.value = delay
         while (active && waitSeconds.value > 0) {
@@ -103,7 +105,7 @@ async function load(run = false) {
         const latest: Result = (await apiClient.get<Result>(path)).data
         online.value = latest
         if (latest.fingerprint !== fingerprint) throw new Error('任务内容已变化，请确认后重新启动。')
-        if (latest.step !== step) retry.value = 0
+        if (latest.step !== step) return
       }
     }
   } catch (e) {
@@ -133,15 +135,16 @@ onMounted(() => load())
       <template v-if="!result.summary">
         <p>仅分析已获授权的内容。启动后将笔记标题、正文、话题、产品信息和评论发送给智谱。已过滤部分个人信息，仍请先检查原文。</p>
         <p v-if="!result.configured">尚未配置智谱密钥。请在本机服务端配置后刷新。</p>
+        <p v-else-if="online?.mode !== 'single'">本地服务仍为旧版，请重启服务后刷新。</p>
         <div v-else-if="waitSeconds" role="status">
           模型繁忙，{{ waitSeconds }} 秒后自动重试（{{ retry }}/{{ delays.length }}）。已保存 {{ result.rows.length }} 条。
           <button class="secondary-button" @click="waitSeconds = 0">暂停重试</button>
         </div>
         <button v-else class="primary-button" :disabled="busy" @click="load(true)">
-          {{ busy ? (result.rows.length === result.total ? '正在汇总' : '正在分析第 ' + (result.step + 1) + ' 批') :
-            error || result.step ? '继续分析' : '开始分析' }}
+          {{ busy ? '正在分析整篇并汇总…' : '整篇分析 · ' + result.total + ' 条' }}
         </button>
-        <small>每批最多 10 条，最后单独汇总。模型繁忙时每步最多自动重试 3 次，离开页面后暂停。</small>
+        <small v-if="result.rows.length">下方是旧版已保存的 {{ result.rows.length }} 条。整篇校验通过后才会替换。</small>
+        <small>一次请求返回全部逐条判断及整篇建议。仅模型繁忙时自动重试，最多 3 次，可暂停。等待期间请勿重复提交。</small>
       </template>
       <div v-if="result.rows.length" class="numbers">
         <div v-for="c in counts" :key="c.label" :class="{ negative: c.label === '负面' }">

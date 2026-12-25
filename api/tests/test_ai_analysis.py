@@ -49,48 +49,54 @@ def test_flow(n, client, monkeypatch):
 
     def generate(key, prompt, data):
         assert '昵称' not in str(data) and '12345678901' not in str(data)
-        if prompt == ai.SUMMARY:
-            calls.append('summary')
-            assert len(data['rows']) == n
-            return dict(overview='概况', priority='建议', evidence=[1])
+        assert prompt == ai.REPORT_PROMPT
         calls.append(len(data['comments']))
-        return dict(rows=[row(c['id']) for c in reversed(data['comments'])])
+        return dict(rows=[row(c['id']) for c in reversed(data['comments'])],
+                    summary=dict(overview='概况', priority='建议', evidence=[n]))
 
     monkeypatch.setattr(ai, 'generate', generate)
     status = client.get(URL)
     if not 1 <= n <= 50:
         assert status.status_code == 409
         return
-    state = status.json()
-    for _ in range((n + 9) // 10 + 1):
-        state = advance(client, state).json()
+    state = advance(client, status.json()).json()
     assert state['summary'] and [r['id'] for r in state['rows']] == list(range(1, n + 1))
     assert advance(client, state).json() == state
-    assert calls == [min(n-i, 10) for i in range(0, n, 10)] + ['summary']
+    assert calls == [n]
 
 
-def test_retry(client, monkeypatch):
-    seed(client, 12)
+def test_legacy_results_survive_errors(client, monkeypatch):
+    seed(client, 50)
     first = client.get(URL).json()
     client.app.state.ai_key = ''
     assert advance(client, first).status_code == 503
     client.app.state.ai_key = 'test-only'
-    outputs = iter([dict(rows=[row(i) for i in range(1, 11)]),
-                    dict(rows=[row(11)]), dict(rows=[row(11), row(11)]),
-                    dict(rows=[row(11), dict(row(12), risk='高')]),
-                    dict(rows=[row(11), row(12)]),
-                    dict(overview='概况', priority='建议', evidence=[13]),
-                    dict(overview='概况', priority='建议', evidence=[12])])
-    monkeypatch.setattr(ai, 'generate', lambda *args: next(outputs))
-    second = advance(client, first).json()
+    with client.app.state.session_factory() as session:
+        session.add(ai.ModelAnalysis(task_id='a', fingerprint=first['fingerprint'],
+                                     rows=[row(i) for i in range(1, 21)]))
+        session.commit()
+    old = client.get(URL).json()
+    assert len(old['rows']) == 20
     assert advance(client, first).status_code == 409
-    for _ in range(3):
-        assert advance(client, second).status_code == 502
-        assert client.get(URL).json() == second
-    last = advance(client, second).json()
-    assert advance(client, last).status_code == 502
-    assert client.get(URL).json() == last
-    assert advance(client, last).json()['summary']['evidence'] == [12]
+    rows = [dict(row(i), topic='新结果') for i in range(1, 51)]
+    summary = dict(overview='概况', priority='建议', evidence=[50])
+    outputs = iter([dict(rows=rows), dict(rows=rows[:-1], summary=summary),
+                    dict(rows=rows[:-1]+[row(1)], summary=summary),
+                    dict(rows=rows[:-1]+[dict(row(50), risk='高')], summary=summary),
+                    dict(rows=rows, summary=dict(summary, evidence=[51])),
+                    dict(rows=rows, summary=summary)])
+
+    def generate(key, prompt, data):
+        assert len(data['comments']) == 50
+        return next(outputs)
+
+    monkeypatch.setattr(ai, 'generate', generate)
+    for _ in range(5):
+        assert advance(client, old).status_code == 502
+        assert client.get(URL).json() == old
+    result = advance(client, old).json()
+    assert result['summary'] == summary and len(result['rows']) == 50
+    assert result['rows'][0]['topic'] == '新结果'
 
 
 def test_connection_check(monkeypatch):
