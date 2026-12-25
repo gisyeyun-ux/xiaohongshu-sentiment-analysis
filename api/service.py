@@ -11,9 +11,9 @@ import pandas as pd
 from sqlalchemy import func, or_, select
 
 from sample_limits import MAX_NOTE_COMMENTS
-from api.sample_charts import cloud, timeline
+from api.sample_charts import cloud, timeline, split_stamp
 from api.models import NoteContext, AnalysisResult, Artifact, Comment, Task, TaskEvent
-from report_generator import ReportGenerator
+from api.web_report import WebReport
 from safety import safe_csv_cell, validate_xhs_note_url
 from sentiment_analyzer import SentimentAnalyzer
 
@@ -65,11 +65,13 @@ def task_detail_dict(task):
 
 
 def comment_to_dict(comment, labels):
+    stamp, region = split_stamp(comment.published_at_text)
     return {
         'id': comment.id,
         'username': comment.username,
         'content': comment.content,
-        'publishedAtText': comment.published_at_text,
+        'publishedAtText': stamp,
+        'region': region,
         'likeCount': comment.like_count,
         'sentiment': labels.get(comment.id, 'pending'),
     }
@@ -321,9 +323,12 @@ def retry_task(session, task_id):
     return task
 
 
-def report_data(stored, comments):
+def report_data(stored, comments, task):
     data = json.loads(stored.result_json)
     periods, unit, unknown = timeline(comments, stored.created_at)
+    data['标题'] = task.source_name
+    data['时间地点'] = [c.published_at_text for c in comments]
+    data['词云'] = cloud(comments)
     data['时间分布'] = periods
     data['时间说明'] = f'按{unit}统计，未识别时间 {unknown} 条。' + ('日期为每周周一。' if unit == '周' else '')
     return data
@@ -343,7 +348,7 @@ def generate_report(session, storage_root, task_id):
     task.updated_at = now
     session.add(TaskEvent(task_id=task.id, stage='reporting', message='开始生成 PDF 报告', progress=90, created_at=now))
     session.commit()
-    generator = WebReport(report_data(stored, ordered_comments(session, task_id)), str(report_path), None, None)
+    generator = WebReport(report_data(stored, ordered_comments(session, task_id), task), str(report_path), None, None)
     if not generator.generate() or not report_path.is_file():
         task.status = 'failed'
         task.error_code = 'REPORT_GENERATION_FAILED'
@@ -368,60 +373,16 @@ def generate_report(session, storage_root, task_id):
     return task, report_path
 
 
-class WebReport(ReportGenerator):
-    """Keep the original PDF layout for factual statistics only."""
-    def __init__(self, data, target, stats, state):
-        super().__init__(data, target)
-        self.stats = stats
-        self.state = state
-
-    def add_overview(self):
-        self._section_title('01', '样本概览')
-        stats = self.analysis_result['基础统计']
-        self.story.append(self._paragraph(' · '.join(
-            f'{key} {stats[key]}' for key in ('总评论数', '用户数', '总点赞数', '平均评论长度'))))
-
-    def add_sentiment_analysis(self):
-        self._section_title('02', 'AI 情感分布')
-        if not self.state:
-            self.story.append(self._paragraph('待分析 · 本报告仅含采集样本的基础统计。'))
-            return
-        stats = self.stats
-        self.story.append(self._paragraph(
-            f"{self.state['model']} · 相关 {stats['relevantCount']} 条 · 无关 {stats['irrelevantCount']} 条（不计入占比）"))
-        if stats['relevantCount']:
-            for key in ('positive', 'negative', 'neutral'):
-                self.story.append(self._paragraph(
-                    f"{LABELS[key]} {stats[key + 'Count']} 条　{stats[key + 'Ratio']:.1%}"))
-        else:
-            self.story.append(self._paragraph('暂无相关评论'))
-        self.story.append(self._paragraph(self.state['summary']['overview']))
-
-    def add_time_distribution(self):
-        self._section_title('03', '评论时间分布', self.analysis_result['时间说明'])
-        items = list(self.analysis_result['时间分布'].items())
-        for i in range(0, len(items), 12):
-            self.story.append(self._bar_drawing(items[i:i + 12], [self.CYAN, self.BLUE]))
-
-    def add_recommendations(self):
-        if not self.state:
-            return
-        self._section_title('07', '优先维护建议', '评论编号对应 CSV 原始顺序，回复前请人工复核')
-        self.story.append(self._paragraph(self.state['summary']['priority']))
-        self.story.append(self._paragraph('依据评论 ' + '、'.join(
-            f'#{i}' for i in self.state['summary']['evidence'])))
-
-
 def render_report(session, task_id, model):
     # A legacy artifact may contain lexicon counts. Render fresh from the current model.
-    get_task(session, task_id)
+    task = get_task(session, task_id)
     stored = session.scalar(select(AnalysisResult).where(AnalysisResult.task_id == task_id))
     if not stored:
         raise ServiceError(409, 'REPORT_NOT_READY', '报告尚未就绪')
     comments = ordered_comments(session, task_id)
     labels, state = model_results(session, task_id, comments, model)
     target = io.BytesIO()
-    data = report_data(stored, comments)
+    data = report_data(stored, comments, task)
     if not WebReport(data, target, distribution(labels), state).generate():
         raise ServiceError(500, 'REPORT_GENERATION_FAILED', 'PDF 报告生成失败')
     return target.getvalue()
@@ -467,14 +428,14 @@ def build_export(session, task_id, model):
     comments = session.scalars(select(Comment).where(Comment.task_id == task_id).order_by(Comment.id)).all()
     output = io.StringIO(newline='')
     writer = csv.writer(output)
-    writer.writerow(['序号', '用户名', '评论内容', '发布时间', '点赞数', '情感倾向'])
+    writer.writerow(['序号', '用户名', '评论内容', '发布时间', '地区', '点赞数', '情感倾向'])
     labels, _ = model_results(session, task_id, comments, model)
     for index, comment in enumerate(comments, 1):
         writer.writerow([
             index,
             safe_csv_cell(comment.username),
             safe_csv_cell(comment.content),
-            safe_csv_cell(comment.published_at_text),
+            *(safe_csv_cell(value) for value in split_stamp(comment.published_at_text)),
             comment.like_count,
             LABELS[labels.get(comment.id, 'pending')],
         ])

@@ -138,7 +138,9 @@ def main():
     change.pack(side="left", padx=6)
     forget = tk.Button(actions, text="删除密钥", command=remove)
     forget.pack(side="left", padx=6)
-    tk.Label(window, text="最小化后可继续使用，关闭窗口将停止服务。", pady=12).pack()
+    tk.Label(window, text="关闭窗口会最小化，网页可继续使用。", pady=12).pack()
+    window.protocol("WM_DELETE_WINDOW", window.iconify)
+    tk.Button(window, text="停止本地服务", command=window.destroy).pack(pady=(0, 10))
     update()
     window.deiconify()
     dist = root / "frontend" / "dist"

@@ -17,6 +17,7 @@ export interface CommentItem {
   username: string
   content: string
   publishedAtText: string
+  region: string
   likeCount: number
   sentiment: 'positive' | 'negative' | 'neutral' | 'irrelevant' | 'pending'
 }

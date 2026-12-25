@@ -20,6 +20,22 @@ def cloud(comments):
             if n > 1 or re.search(r'[\u4e00-\u9fff]', word) or any(c.isdigit() for c in word)]
 
 
+STAMP = re.compile(
+    r'^(?P<date>(?:(?:\d{4}[-/.年])?\d{1,2}[-/.月]\d{1,2}(?!\d)日?|'
+    r'刚刚|今天|昨天|前天|\d{1,5}\s*(?:秒|分钟|小时|天|周)前))'
+    r'(?:[T\s]*(?P<clock>\d{1,2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d\d:\d\d)?))?'
+    r'[\s·|,，]*(?:IP属地[:：]?\s*)?(?P<region>.*)$', re.I)
+
+
+def split_stamp(raw):
+    text = (raw or '').strip()
+    match = STAMP.match(text)
+    if not match:
+        return text, ''
+    clock = match['clock']
+    return match['date'] + (' ' + clock if clock else ''), match['region'].strip()
+
+
 def published(text, anchor):
     text = (text or '').strip()
     try:
